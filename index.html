@@ -93,6 +93,11 @@ select{min-height:44px;max-width:100%}
 .nums{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
 .numcard{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px}
 .numcard.flagged{border-color:color-mix(in srgb,var(--warn) 60%,var(--line))}
+.crystal .stacks{display:flex;flex-wrap:wrap;gap:8px}
+.crystal .stack{display:flex;align-items:center;gap:6px;background:var(--panel);border-radius:8px;padding:4px 8px 4px 4px;font-weight:700}
+.crystal .stack canvas{width:44px;height:44px;background:none}
+.cin{display:grid;grid-template-columns:minmax(0,1fr) 9em;gap:8px;align-items:center;font-size:15px}
+.cin input{width:100%;text-align:right}
 .numcard canvas{max-width:100%;height:auto;border-radius:6px;background:#222;align-self:flex-start}
 .numcard .row2{display:flex;gap:8px;align-items:center}
 .numcard input{flex:1;width:100%}
@@ -187,6 +192,11 @@ textarea{width:100%;min-height:160px;font-size:14px}
       <h2>Please check</h2>
       <div class="cards" id="check-list"></div>
     </section>
+    <section id="sec-crystal" class="hidden">
+      <h2>Quanah crystals</h2>
+      <p class="msg">Crystals, Crystal Masses and Giant Crystal Masses share one icon, so type how many of each you have. The stacks it found are shown for reference.</p>
+      <div class="nums" id="crystal-box"></div>
+    </section>
     <section id="sec-nums">
       <h2>Mesos and Sol Erda</h2>
       <div class="nums" id="num-list"><p class="msg">These fill in once a capture is read.</p></div>
@@ -199,7 +209,7 @@ textarea{width:100%;min-height:160px;font-size:14px}
     <details id="sec-settings">
       <summary>Sheet rows and backup</summary>
       <h3 style="margin:10px 0 6px">Rows, top to bottom</h3>
-      <p class="msg">One per line, in the same order as column A of your sheet. Drop Rate, Time, Mesos, Sol Erda Fragments and Sol Erda are filled in specially.</p>
+      <p class="msg">One per line, in the same order as column A of your sheet. Drop Rate, Time, the three Quanah crystal rows, Total Quanah Crystal, Mesos, Sol Erda Fragments and Sol Erda are filled in specially. If you add a row to your sheet, add it here in the same place.</p>
       <textarea id="rows-text" spellcheck="false"></textarea>
       <div class="capbtns" style="margin-top:8px"><button id="rows-save" class="small primary">Save rows</button><button id="rows-reset" class="small">Reset to my 3-3 Farm rows</button></div>
       <h3 style="margin:18px 0 6px">Backup</h3>
@@ -215,7 +225,9 @@ textarea{width:100%;min-height:160px;font-size:14px}
       <div class="session">
         <label for="drop-rate">Drop rate %<input id="drop-rate" type="text" inputmode="decimal"></label>
         <label for="session-len">Length (h:mm:ss)<input id="session-len" type="text" inputmode="numeric" placeholder="0:46:22"></label>
+        <label for="sheet-col">Sheet column for this run<input id="sheet-col" type="text" maxlength="3" autocapitalize="characters" placeholder="E"></label>
       </div>
+      <p class="msg" style="margin:6px 0 0">The column letter is used in the Total Quanah Crystal formula (like =E4+E5*10+E6*100). It moves on one letter each time you start the next run.</p>
       <label class="toggle"><input type="checkbox" id="use-formulas">Write changes as formulas, like =4539-2100</label>
     </div>
     <div class="panel">
@@ -709,18 +721,29 @@ const SEED_FONTS = {
   sol: QSEED.fonts.sol.map(t => ({ d: t.d, w: t.w, h: t.h, g: b64d(t.g) })),
   solcnt: QSEED.fonts.solcnt.map(t => ({ v: t.v, g: b64d(t.g) })),
 };
-const DEFAULT_ROWS = ['Drop Rate', 'Time', 'Quanah Crystals', 'Quanah Crystal Mass', 'Giant Quanah Crystal Mass', 'Elixir', 'White Jade Ring Box', 'Black Jade Ring Box', 'Red Jade Ring Box', 'Green Jade Ring Box', 'Magnificent Soul Box', 'Nodestone', 'Trait Boost Potion', 'Sacred Symbol Selector', 'Arcane Symbol Selector', 'Unique Potential Scroll', 'Epic Potential Scroll', 'Potential Scroll', 'Silver Entry Pass', 'Gold Entry Pass', 'Mapae Fragment', 'Grindstone', 'Wealth Acquisition Potion', 'EXP Acquisition Potion', 'Quanah Special Fatigue Medicine', 'Sparkling Blue Potion', 'Sparkling Gold Potion', 'Sparkling Red Potion', "Sayram's Elixir", "Aurelia's Elixir", 'Extreme Gold Potion', 'Extreme Red Potion', 'Extreme Green Potion', 'Extreme Blue Potion', '2x EXP Coupon', '3x EXP Coupon', '50% Bonus EXP Coupon', 'VIP Buff (EXP)', 'VIP Buff (Stats)', 'Orb', 'Mesos', 'Sol Erda Fragments', 'Sol Erda'];
-const SPECIAL = new Set(['Drop Rate', 'Time', 'Mesos', 'Sol Erda Fragments', 'Sol Erda']);
+const DEFAULT_ROWS = ['Drop Rate', 'Time', 'Quanah Crystals', 'Quanah Crystal Mass', 'Giant Quanah Crystal Mass', 'Total Quanah Crystal', 'Elixir', 'White Jade Ring Box', 'Black Jade Ring Box', 'Red Jade Ring Box', 'Green Jade Ring Box', 'Magnificent Soul Box', 'Nodestone', 'Trait Boost Potion', 'Sacred Symbol Selector', 'Arcane Symbol Selector', 'Unique Potential Scroll', 'Epic Potential Scroll', 'Potential Scroll', 'Silver Entry Pass', 'Gold Entry Pass', 'Mapae Fragment', 'Grindstone', 'Wealth Acquisition Potion', 'EXP Acquisition Potion', 'Quanah Special Fatigue Medicine', 'Sparkling Blue Potion', 'Sparkling Gold Potion', 'Sparkling Red Potion', "Sayram's Elixir", "Aurelia's Elixir", 'Extreme Gold Potion', 'Extreme Red Potion', 'Extreme Green Potion', 'Extreme Blue Potion', '2x EXP Coupon', '3x EXP Coupon', '50% Bonus EXP Coupon', 'VIP Buff (EXP)', 'VIP Buff (Stats)', 'Orb', 'Mesos', 'Sol Erda Fragments', 'Sol Erda'];
+const CRYSTALS = [['Quanah Crystals', 1], ['Quanah Crystal Mass', 10], ['Giant Quanah Crystal Mass', 100]];
+const CRYSTAL_ROWS = new Set(CRYSTALS.map(c => c[0]));
+const CRYSTAL_ITEM = '__crystal'; // the three crystals share one icon, so their counts are typed in
+const TOTAL_ROW = 'Total Quanah Crystal';
+const SPECIAL = new Set(['Drop Rate', 'Time', 'Mesos', 'Sol Erda Fragments', 'Sol Erda', TOTAL_ROW, ...CRYSTAL_ROWS]);
 
 // ---------- storage ----------
 const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
 };
-const seedLib = () => ({ v: 1, items: QSEED.items.map(it => ({ id: it.id, row: it.row, refs: it.refs.map(r => ({ ...r })), thumb: it.thumb, guess: !!it.guess })), learned: { count: [], meso: [], sol: [], solcnt: [] } });
-let settings = Object.assign({ rows: DEFAULT_ROWS.slice(), dropRate: '374', formulas: true }, LS.get('qdt-settings', {}));
+const seedLib = () => migrateLib({ v: 1, items: QSEED.items.map(it => ({ id: it.id, row: it.row, refs: it.refs.map(r => ({ ...r })), thumb: it.thumb, guess: !!it.guess })), learned: { count: [], meso: [], sol: [], solcnt: [] } });
+let settings = Object.assign({ rows: DEFAULT_ROWS.slice(), dropRate: '374', formulas: true, col: 'E', firstRow: 2 }, LS.get('qdt-settings', {}));
+// upgrade older saved row lists: add the total row under Giant Quanah Crystal Mass
+if (!settings.rows.includes(TOTAL_ROW)) { const gi = settings.rows.indexOf('Giant Quanah Crystal Mass'); if (gi >= 0) settings.rows.splice(gi + 1, 0, TOTAL_ROW); }
 let lib = LS.get('qdt-lib', null) || seedLib();
 const BOOT_STATE = LS.get('qdt-snapstate', {});
+function migrateLib(l) {
+  for (const it of l.items) if (CRYSTAL_ROWS.has(it.row)) { it.row = CRYSTAL_ITEM; it.guess = false; }
+  return l;
+}
+lib = migrateLib(lib);
 const saveSettings = () => LS.set('qdt-settings', settings);
 const saveLib = () => { if (!LS.set('qdt-lib', lib)) toast('Could not save to this browser. Copy a backup from Sheet rows and backup.'); };
 
@@ -738,7 +761,8 @@ let sessionManual = false;
 let pasteTarget = null;
 const key = s => s.c + ',' + s.r;
 const itemById = id => lib.items.find(i => i.id === id);
-const itemLabel = it => it ? (it.row || 'Not tracked') : 'Unknown';
+const itemLabel = it => it ? (it.row === CRYSTAL_ITEM ? 'Quanah crystal (typed in)' : (it.row || 'Not tracked')) : 'Unknown';
+const counted = it => it && it.row && it.row !== CRYSTAL_ITEM;
 
 let dbp = null;
 function db() {
@@ -771,7 +795,7 @@ async function setImage(which, source, time, opts) {
     const img = { w, h, data: id.data };
     const res = E.analyze(img, T, { fonts: fonts() });
     const saved = opts.restored ? (BOOT_STATE[which] || {}) : {};
-    snaps[which] = { which, img, canvas: c, time, res, manual: saved.manual || {}, countFix: saved.countFix || {}, numFix: saved.numFix || {}, confirmed: saved.confirmed || {} };
+    snaps[which] = { which, img, canvas: c, time, res, manual: saved.manual || {}, countFix: saved.countFix || {}, numFix: saved.numFix || {}, confirmed: saved.confirmed || {}, crystals: saved.crystals || {} };
     if (!opts.restored) { persistSnap(which); if (!sessionManual) autoLength(); }
     if (!res.slots) setMsg(which, "Couldn't find the Use tab in this capture. Open the inventory on the Use tab and capture at full resolution.", true);
     else if (res.quality < 0.95) setMsg(which, 'This capture looks blurry or resized, so some numbers are marked for checking.');
@@ -818,10 +842,15 @@ function identify(snap) {
   }
 }
 const slotCount = (snap, s) => snap.countFix[key(s)] != null ? snap.countFix[key(s)] : (parseInt(s.count, 10) || 0);
+function crystalVal(snap, row) {
+  if (!snap) return NaN;
+  const v = digits(snap.crystals[row]);
+  return v === '' ? NaN : parseInt(v, 10);
+}
 function totals(snap) {
   const t = {};
   if (!snap || !snap.res.slots) return t;
-  for (const s of snap.res.slots) if (s.assign && s.assign.item && s.assign.item.row) t[s.assign.item.row] = (t[s.assign.item.row] || 0) + slotCount(snap, s);
+  for (const s of snap.res.slots) if (s.assign && counted(s.assign.item)) t[s.assign.item.row] = (t[s.assign.item.row] || 0) + slotCount(snap, s);
   return t;
 }
 const digits = t => (t == null ? '' : String(t)).replace(/[^0-9]/g, '');
@@ -869,6 +898,23 @@ function buildColumn() {
       else if (row === 'Sol Erda') { text = F ? `=(${a}-${b})/1000` : String(+((a - b) / 1000).toFixed(3)); show = (+((a - b) / 1000).toFixed(3)).toString(); }
       else { text = F ? `=${a}-${b}` : String(a - b); show = (a - b).toLocaleString(); }
       zero = !missing && a === b;
+    } else if (CRYSTAL_ROWS.has(row)) {
+      const b = crystalVal(B, row), a = crystalVal(A, row);
+      before = isNaN(b) ? '?' : b.toLocaleString(); after = isNaN(a) ? '?' : a.toLocaleString();
+      if (isNaN(a) || isNaN(b)) missing = true;
+      else { text = F && b && a !== b ? `=${a}-${b}` : String(a - b); show = (a - b).toLocaleString(); zero = a === b; }
+    } else if (row === TOTAL_ROW) {
+      const parts = CRYSTALS.map(([r, mult]) => ({ r, mult, i: settings.rows.indexOf(r), b: crystalVal(B, r), a: crystalVal(A, r) }));
+      if (parts.some(p => isNaN(p.a) || isNaN(p.b))) missing = true;
+      else {
+        const v = parts.reduce((t, p) => t + (p.a - p.b) * p.mult, 0);
+        show = v.toLocaleString();
+        const col = (settings.col || '').trim().toUpperCase(), r0 = parseInt(settings.firstRow, 10) || 2;
+        text = F && /^[A-Z]{1,3}$/.test(col) && parts.every(p => p.i >= 0)
+          ? '=' + parts.map(p => col + (r0 + p.i) + (p.mult > 1 ? '*' + p.mult : '')).join('+')
+          : String(v);
+        zero = v === 0;
+      }
     } else {
       const b = tb[row] || 0, a = ta[row] || 0;
       before = b.toLocaleString(); after = a.toLocaleString();
@@ -888,7 +934,7 @@ function issues() {
       if (!sl.assign) continue;
       if (sl.assign.status === 'unknown') unknown++;
       else if (sl.assign.status === 'check') check++;
-      if (sl.unsure && !s.confirmed['n' + key(sl)] && sl.assign.item && sl.assign.item.row) counts++;
+      if (sl.unsure && !s.confirmed['n' + key(sl)] && counted(sl.assign.item)) counts++;
     }
   }
   return { unknown, check, counts };
@@ -924,7 +970,7 @@ function slotStatus(snap, s) {
   if (!s.assign) return null;
   if (s.assign.status === 'unknown') return 'unknown';
   if (s.assign.status === 'check') return 'check';
-  if (s.unsure && !snap.confirmed['n' + key(s)] && s.assign.item && s.assign.item.row) return 'check';
+  if (s.unsure && !snap.confirmed['n' + key(s)] && counted(s.assign.item)) return 'check';
   return s.assign.item && !s.assign.item.row ? 'untracked' : 'ok';
 }
 function drawShot(which) {
@@ -1029,7 +1075,7 @@ function learnFromRun() {
 // ---------- review UI ----------
 function rowOptions(selected, withIgnore) {
   const rows = settings.rows.filter(r => !SPECIAL.has(r));
-  return `<option value="">Choose a row…</option>` + rows.map(r => `<option value="${esc(r)}"${r === selected ? ' selected' : ''}>${esc(r)}</option>`).join('') + (withIgnore ? `<option value="__none"${selected === '__none' ? ' selected' : ''}>Not tracked</option>` : '');
+  return `<option value="">Choose a row…</option><option value="${CRYSTAL_ITEM}"${selected === CRYSTAL_ITEM ? ' selected' : ''}>Quanah crystal (typed in)</option>` + rows.map(r => `<option value="${esc(r)}"${r === selected ? ' selected' : ''}>${esc(r)}</option>`).join('') + (withIgnore ? `<option value="__none"${selected === '__none' ? ' selected' : ''}>Not tracked</option>` : '');
 }
 function unknownGroups() {
   const groups = [];
@@ -1069,7 +1115,7 @@ function renderReview() {
     for (const s of snap.res.slots) {
       const k = key(s);
       const matchChk = s.assign && s.assign.status === 'check';
-      const countChk = s.assign && s.assign.item && s.assign.item.row && s.unsure && !snap.confirmed['n' + k];
+      const countChk = s.assign && counted(s.assign.item) && s.unsure && !snap.confirmed['n' + k];
       if (!matchChk && !countChk) continue;
       if (matchChk && !countChk && s.assign.how === 'guess') { if (seenGuess.has(s.assign.item)) continue; seenGuess.add(s.assign.item); }
       nCheck++;
@@ -1094,8 +1140,35 @@ function renderReview() {
     }
   }
   $('#sec-check').classList.toggle('hidden', !nCheck);
+  renderCrystals();
   renderNums();
   $('#intro').classList.toggle('hidden', !!(snaps.before && snaps.after));
+}
+function renderCrystals() {
+  const box = $('#crystal-box'); box.innerHTML = '';
+  const have = ['before', 'after'].filter(w => snaps[w] && snaps[w].res.slots);
+  $('#sec-crystal').classList.toggle('hidden', !have.length);
+  if (!have.length) return;
+  for (const which of have) {
+    const snap = snaps[which];
+    const stacks = snap.res.slots.filter(s => s.assign && s.assign.item && s.assign.item.row === CRYSTAL_ITEM);
+    const el = document.createElement('div'); el.className = 'numcard crystal';
+    el.innerHTML = `<div class="msg"><b>${which === 'before' ? 'Before' : 'After'}</b> · crystal stacks in this capture${stacks.length ? '' : ': none found'}</div><div class="stacks"></div>` +
+      CRYSTALS.map(([r]) => `<label class="cin" for="cr-${which}-${r.replace(/\W+/g, '')}"><span>${esc(r)}</span><input type="text" inputmode="numeric" id="cr-${which}-${r.replace(/\W+/g, '')}" data-row="${esc(r)}" value="${esc(snap.crystals[r] || '')}" placeholder="0"></label>`).join('');
+    const st = el.querySelector('.stacks');
+    for (const s of stacks) {
+      const d = document.createElement('div'); d.className = 'stack';
+      d.appendChild(slotThumb(snap, s, 44));
+      const n = document.createElement('span'); n.className = 'num'; n.textContent = '×' + slotCount(snap, s).toLocaleString(); d.appendChild(n);
+      st.appendChild(d);
+    }
+    el.querySelectorAll('input').forEach(inp => inp.addEventListener('input', () => {
+      snap.crystals[inp.dataset.row] = inp.value.trim();
+      LS.set('qdt-snapstate', Object.assign(LS.get('qdt-snapstate', {}), { [which]: { manual: snap.manual, countFix: snap.countFix, numFix: snap.numFix, confirmed: snap.confirmed, crystals: snap.crystals } }));
+      renderOutput();
+    }));
+    box.appendChild(el);
+  }
 }
 function renderNums() {
   const nl = $('#num-list'); nl.innerHTML = '';
@@ -1167,7 +1240,7 @@ function renderLibrary() {
   }
 }
 function refresh() {
-  const st = {}; for (const w of ['before', 'after']) { const sn = snaps[w]; if (sn) st[w] = { manual: sn.manual, countFix: sn.countFix, numFix: sn.numFix, confirmed: sn.confirmed }; }
+  const st = {}; for (const w of ['before', 'after']) { const sn = snaps[w]; if (sn) st[w] = { manual: sn.manual, countFix: sn.countFix, numFix: sn.numFix, confirmed: sn.confirmed, crystals: sn.crystals }; }
   LS.set('qdt-snapstate', st);
   identify(snaps.before); identify(snaps.after);
   drawShot('before'); drawShot('after');
@@ -1233,6 +1306,8 @@ $$('.cap').forEach(cap => {
 
 // ---------- session + output controls ----------
 $('#drop-rate').value = settings.dropRate;
+$('#sheet-col').value = settings.col || '';
+$('#sheet-col').addEventListener('input', e => { settings.col = e.target.value.trim().toUpperCase(); saveSettings(); renderOutput(); });
 $('#drop-rate').addEventListener('input', e => { settings.dropRate = e.target.value.trim(); saveSettings(); renderOutput(); });
 $('#session-len').addEventListener('input', () => { sessionManual = true; renderOutput(); });
 $('#use-formulas').checked = !!settings.formulas;
@@ -1251,6 +1326,7 @@ $('#next-btn').addEventListener('click', () => {
   if (snaps.before) { snaps.before.which = 'before'; persistSnap('before'); }
   persistSnap('after');
   sessionManual = false; $('#session-len').value = '';
+  if (/^[A-Z]{1,3}$/.test(settings.col || '')) { settings.col = nextCol(settings.col); $('#sheet-col').value = settings.col; saveSettings(); }
   $('#edit-before').innerHTML = $('#edit-after').innerHTML = '';
   setMsg('after', ''); refresh();
   toast('After is now the Before for your next run.');
@@ -1274,7 +1350,7 @@ $('#backup-restore').addEventListener('click', () => {
   try {
     const d = JSON.parse($('#backup-text').value);
     if (!d.lib || !Array.isArray(d.lib.items)) throw new Error('bad');
-    lib = d.lib; lib.learned = Object.assign({ count: [], meso: [], sol: [], solcnt: [] }, lib.learned || {});
+    lib = migrateLib(d.lib); lib.learned = Object.assign({ count: [], meso: [], sol: [], solcnt: [] }, lib.learned || {});
     if (d.settings) settings = Object.assign(settings, d.settings);
     saveLib(); saveSettings();
     $('#rows-text').value = settings.rows.join('\n'); $('#drop-rate').value = settings.dropRate; $('#use-formulas').checked = !!settings.formulas;
@@ -1287,6 +1363,11 @@ $('#lib-reset').addEventListener('click', e => {
   lib = seedLib(); saveLib(); refresh(); toast('Library reset to the starting items.');
 });
 
+function nextCol(c) {
+  let n = 0; for (const ch of c) n = n * 26 + (ch.charCodeAt(0) - 64);
+  n++; let out = ''; while (n > 0) { const m = (n - 1) % 26; out = String.fromCharCode(65 + m) + out; n = Math.floor((n - 1) / 26); }
+  return out;
+}
 let toastTimer = null;
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), 4200); }
 
