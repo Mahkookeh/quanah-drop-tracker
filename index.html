@@ -133,7 +133,12 @@ textarea{width:100%;min-height:160px;font-size:14px}
 .editor canvas{width:64px;height:64px;border-radius:8px}
 .editor .f{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .editor .f select{flex:2 1 180px}.editor .f input{flex:1 1 90px;width:90px}
-.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:700;z-index:30;max-width:min(92vw,560px);text-align:center;opacity:0;transition:opacity .2s}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:700;z-index:30;max-width:min(92vw,560px);text-align:center;opacity:0;transition:opacity .2s;pointer-events:none;display:flex;gap:12px;align-items:center;justify-content:center}
+.toast.on{pointer-events:auto}
+.toast button{min-height:36px}
+.hist{display:flex;flex-direction:column;gap:8px}
+.hitem{display:grid;grid-template-columns:minmax(0,180px) minmax(0,1fr) auto;gap:10px;align-items:center;background:var(--card);border-radius:8px;padding:6px}
+.hitem img{width:100%;border-radius:6px}
 .toast.on{opacity:1}
 .steps{margin:0;padding-left:20px;color:var(--muted);font-size:15px}
 .steps li{margin:2px 0}
@@ -165,6 +170,7 @@ textarea{width:100%;min-height:160px;font-size:14px}
           <button class="paste" data-which="before">Paste here</button>
           <label class="filebtn"><input type="file" accept="image/*" data-which="before" class="hidden"><button type="button" class="pick" data-which="before">Open file</button></label>
           <button class="marksol small" data-which="before">Mark Sol Erda</button>
+          <button class="histbtn small" data-which="before" disabled>History</button>
           <button class="clear small" data-which="before">Clear</button>
         </div>
         <div class="msg" id="msg-before"></div>
@@ -178,6 +184,7 @@ textarea{width:100%;min-height:160px;font-size:14px}
           <button class="paste" data-which="after">Paste here</button>
           <label class="filebtn"><input type="file" accept="image/*" data-which="after" class="hidden"><button type="button" class="pick" data-which="after">Open file</button></label>
           <button class="marksol small" data-which="after">Mark Sol Erda</button>
+          <button class="histbtn small" data-which="after" disabled>History</button>
           <button class="clear small" data-which="after">Clear</button>
         </div>
         <div class="msg" id="msg-after"></div>
@@ -601,7 +608,7 @@ textarea{width:100%;min-height:160px;font-size:14px}
   }
   function readCount(G, sx, sy, font, opts) {
     opts = opts || {};
-    let x = sx + INV.CX, out = '', minS = 1, stopScore = -1, stopDigit = null, stopOutline = 0;
+    let x = sx + INV.CX, out = '', minS = 1, stopScore = -1, stopDigit = null, stopOutline = 0, lowGlyph = false;
     const y = sy + INV.CY, cells = [];
     const fontUse = opts.exclude ? font.filter(t => !opts.exclude(t)) : font;
     const gr = groups(fontUse);
@@ -633,12 +640,17 @@ textarea{width:100%;min-height:160px;font-size:14px}
       const of = best.t ? outlineFrac(G, x + best.dx, y + best.dy, best.t) : 0;
       if (opts.debug) opts.debug.push({ k, d: best.t && best.t.d, s: best.s, of });
       // a glyph needs a good match AND the black outline every real digit has (sparkles are light, not outlined)
-      if (best.s < need || of < (opts.minOutline == null ? 0.8 : opts.minOutline)) { stopScore = best.s; stopDigit = best.t && best.t.d; stopOutline = of; break; }
+      const minOf = opts.minOutline == null ? 0.8 : opts.minOutline;
+      // icon art never keeps a digit's full black outline (measured ≤0.76), so a fully outlined glyph with a
+      // moderate score is a real digit partly covered by the icon: keep it, but mark the count for checking
+      const covered = best.s >= 0.6 && of >= 0.93 && minOf > 0;
+      if ((best.s < need && !covered) || of < minOf) { stopScore = best.s; stopDigit = best.t && best.t.d; stopOutline = of; break; }
+      if (best.s < need) lowGlyph = true;
       out += best.t.d; minS = Math.min(minS, best.s);
       cells.push({ x: x + best.dx, y: y + best.dy, d: best.t.d, s: best.s, adv: best.t.adv });
       x = x + best.dx + best.t.adv;
     }
-    return { text: out, conf: out ? minS : 0, cells, stopScore, stopDigit, stopOutline };
+    return { text: out, conf: out ? minS : 0, cells, stopScore, stopDigit, stopOutline, lowGlyph };
   }
 
   // Does a learned example really look like its digit? Compared with the built-in examples of the same digit.
@@ -757,8 +769,8 @@ textarea{width:100%;min-height:160px;font-size:14px}
     for (const gl of glyphs) {
       if (gl.small || gl.h < minH) { parts.push({ gl, d: spec.small || '', skip: true }); continue; }
       const r = classifyGlyph(C, gl, font);
-      const ok = r.s >= 0.8;
-      parts.push({ gl, d: ok ? r.d : '?', s: r.s });
+      const ok = r.s >= 0.8 || (r.s >= 0.7 && r.margin >= 0.1); // a clear winner is fine even when blurry
+      parts.push({ gl, d: ok ? r.d : '?', s: r.s, margin: r.margin, best: r.d });
     }
     let text = parts.map(p => p.d).join('');
     const conf = parts.filter(p => !p.skip).reduce((m, p) => Math.min(m, p.s == null ? 1 : p.s), 1);
@@ -798,7 +810,8 @@ textarea{width:100%;min-height:160px;font-size:14px}
       for (let dy = -3; dy <= 3; dy++) for (let dx = -8; dx <= 8; dx++) {
         const c2 = crop(G, cb.x + dx, cb.y + dy, SOL.COUNT.w, SOL.COUNT.h);
         const mask = new Uint8Array(c2.g.length);
-        for (let i = 0; i < mask.length; i++) mask[i] = (c2.g[i] > 215 || ex.g[i] > 215) ? 1 : 0;
+        let mc = 0, me = 0; for (let i = 0; i < mask.length; i++) { if (c2.g[i] > mc) mc = c2.g[i]; if (ex.g[i] > me) me = ex.g[i]; }
+        for (let i = 0; i < mask.length; i++) mask[i] = (c2.g[i] > Math.min(215, mc - 40) || ex.g[i] > Math.min(215, me - 40)) ? 1 : 0;
         const sc = nccVec(c2.g, ex.g, mask); if (sc > bs) bs = sc;
       }
       if (bs > best.s) best = { v: ex.v, s: bs };
@@ -971,6 +984,8 @@ textarea{width:100%;min-height:160px;font-size:14px}
       }
       if (fine) best.k = fine.k;
     }
+    // full-screen captures have an exact ratio (e.g. 1600/1440): snap to it when we're that close
+    for (const g of [G.h / 1440, 1080 / 1440, 1200 / 1440, 1600 / 1440, 2160 / 1440]) if (Math.abs(best.k - g) < 0.01) { best.k = g; break; }
     return best;
   }
   // Returns the image unchanged when it is already at the reference scale, otherwise a resized copy.
@@ -982,7 +997,21 @@ textarea{width:100%;min-height:160px;font-size:14px}
     if (b.s > 0.85) return { img, k: 1 };
     const ds = detectScale(G, T);
     if (!ds || Math.abs(ds.k - 1) < 0.008) return { img, k: 1 };
-    return { img: resampleRGBA(img, ds.k), k: ds.k, found: ds };
+    let k = ds.k, out = resampleRGBA(img, k);
+    // self-check: the bottom button strip should land exactly where the layout says; if it drifts, correct the scale
+    if (ds.kind === 'inv' && T.inv2) {
+      for (let pass = 0; pass < 2; pass++) {
+        const G2 = toGray(out), a2 = findAnchor(G2, T.inv, down(G2, 4));
+        if (a2.s < 0.85) break;
+        const px = a2.x + T.inv2.at.x, py = a2.y + T.inv2.at.y;
+        const m2 = matchTemplate(G2, T.inv2, px - 10, py - 10, px + 10, py + 10);
+        const dx = m2.x - px, dy = m2.y - py;
+        if (m2.s < 0.8 || (Math.abs(dx) < 1 && Math.abs(dy) < 1)) break;
+        k = k / (((T.inv2.at.x + dx) / T.inv2.at.x + (T.inv2.at.y + dy) / T.inv2.at.y) / 2);
+        out = resampleRGBA(img, k);
+      }
+    }
+    return { img: out, k, found: ds };
   }
 
   // ---------- Full analysis ----------
@@ -1004,7 +1033,7 @@ textarea{width:100%;min-height:160px;font-size:14px}
           if (sx < 0 || sy < 0 || sx + INV.SLOT > img.w || sy + INV.SLOT > img.h) { slots.push({ c, r, missing: true }); continue; }
           if (slotIsEmpty(img, sx, sy)) { slots.push({ c, r, empty: true }); continue; }
           const cnt = readCount(G, sx, sy, lib.fonts.count);
-          slots.push({ c, r, x: sx, y: sy, fp: fingerprint(img, sx, sy, cnt.cells), count: cnt.text, countConf: cnt.conf, stopScore: cnt.stopScore, cells: cnt.cells });
+          slots.push({ c, r, x: sx, y: sy, fp: fingerprint(img, sx, sy, cnt.cells), count: cnt.text, countConf: cnt.conf, stopScore: cnt.stopScore, cells: cnt.cells, unsure: cnt.lowGlyph || undefined });
         }
         yield { stage: 'row', row: r, res };
       }
@@ -1226,10 +1255,14 @@ async function setImage(which, c, img, time, opts) {
     const b = E.readBattle(res.G, T, { fonts: fonts() });
     if (b) { addBattle(b, c, time); toast('That was a Battle Analysis screenshot, so it was added there.'); return; }
   }
-  const saved = opts.restored ? (BOOT_STATE[which] || {}) : {};
+  const saved = opts.state || (opts.restored ? (BOOT_STATE[which] || {}) : {});
+  if (!opts.restored && snaps[which]) { await archive(which); opts.replacing = true; }
   snaps[which] = { which, img, canvas: c, time, res, manual: saved.manual || {}, countFix: saved.countFix || {}, numFix: saved.numFix || {}, confirmed: saved.confirmed || {}, crystals: saved.crystals || {} };
   rememberSol(res);
-  if (!opts.restored) { persistSnap(which); if (!sessionManual) autoLength(); }
+  if (!opts.restored) {
+    persistSnap(which); if (!sessionManual) autoLength();
+    if (opts.replacing) toast(`${which === 'before' ? 'Before' : 'After'} replaced.`, { label: 'Undo', fn: () => restoreHist(which, 0) });
+  }
   if (opts.scale) addMsg(which, `Resized from a ${Math.round(opts.scale * 144) * 10}p screen to read it. `);
   if (!res.slots) setMsg(which, "Couldn't find the Use tab in this capture. Open the inventory on the Use tab and capture at full resolution.", true);
   else if (res.quality < 0.95) addMsg(which, 'Some numbers are a little blurry, so a few are marked for checking.');
@@ -1240,6 +1273,62 @@ function rememberSol(res) {
     const p = settings.solPos;
     if (!p || p.x !== res.solAnchor.x || p.y !== res.solAnchor.y) { settings.solPos = { x: res.solAnchor.x, y: res.solAnchor.y }; saveSettings(); }
   }
+}
+// ---------- capture history: replaced and cleared captures are kept so a wrong paste can be undone ----------
+const HIST_MAX = 6;
+const stateOf = sn => ({ manual: sn.manual, countFix: sn.countFix, numFix: sn.numFix, confirmed: sn.confirmed, crystals: sn.crystals });
+async function histGet(which) { return (await idbGet('hist-' + which)) || []; }
+async function archive(which) {
+  const sn = snaps[which]; if (!sn) return;
+  try {
+    const rec = await idbGet(which);
+    const blob = rec && rec.blob && rec.time === sn.time ? rec.blob : await new Promise(r => sn.canvas.toBlob(r, 'image/png'));
+    // small preview of the inventory for the history list
+    const t = document.createElement('canvas');
+    if (sn.res.slots) { const gb = gridBox(sn.res); t.width = 280; t.height = Math.round(280 * gb.h / gb.w); t.getContext('2d').drawImage(sn.canvas, gb.x, gb.y, gb.w, gb.h, 0, 0, t.width, t.height); }
+    else { t.width = 280; t.height = Math.round(280 * sn.canvas.height / sn.canvas.width); t.getContext('2d').drawImage(sn.canvas, 0, 0, t.width, t.height); }
+    const h = await histGet(which);
+    h.unshift({ blob, time: sn.time, state: JSON.parse(JSON.stringify(stateOf(sn))), thumb: t.toDataURL('image/jpeg', 0.7), archived: Date.now() });
+    h.length = Math.min(h.length, HIST_MAX);
+    await idbPut('hist-' + which, h);
+  } catch (e) { console.warn('history', e); }
+  renderHistBtns();
+}
+async function renderHistBtns() {
+  for (const w of ['before', 'after']) {
+    const n = (await histGet(w)).length, b = $(`.histbtn[data-which=${w}]`);
+    if (b) { b.disabled = !n; b.textContent = n ? `History (${n})` : 'History'; }
+  }
+}
+async function restoreHist(which, idx) {
+  const h = await histGet(which); const rec = h[idx]; if (!rec) return;
+  h.splice(idx, 1); await idbPut('hist-' + which, h);
+  await archive(which); // the capture being replaced goes into history too, so a restore can be undone
+  const shot = $('#shot-' + which);
+  const busy = document.createElement('div'); busy.className = 'busy'; busy.id = 'busy-' + which; busy.textContent = 'Restoring…'; shot.appendChild(busy);
+  try {
+    const bmp = await createImageBitmap(rec.blob);
+    const { canvas, img } = toImage(bmp);
+    await setImage(which, canvas, img, rec.time, { restored: true, state: rec.state });
+    persistSnap(which); if (!sessionManual) autoLength();
+    setMsg(which, '');
+  } catch (e) { toast('Could not restore that capture.'); }
+  busy.remove(); $('#edit-' + which).innerHTML = ''; refresh(); renderHistBtns();
+  toast(`${which === 'before' ? 'Before' : 'After'} restored to the capture from ${fmtWhen(rec.time)}.`);
+}
+const fmtWhen = t => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
+async function openHistory(which) {
+  const box = $('#edit-' + which), h = await histGet(which);
+  if (!h.length) { toast('No earlier captures yet.'); return; }
+  box.innerHTML = `<div class="marker"><div class="msg">Earlier ${which === 'before' ? 'Before' : 'After'} captures, newest first. Restoring one puts the current capture into this list, so you can switch back.</div><div class="hist"></div><div class="capbtns"><button class="small">Close</button></div></div>`;
+  const list = box.querySelector('.hist');
+  h.forEach((rec, i) => {
+    const el = document.createElement('div'); el.className = 'hitem';
+    el.innerHTML = `<img alt="" src="${esc(rec.thumb || '')}"><div class="msg">Taken ${esc(fmtWhen(rec.time))}<br>Replaced ${esc(fmtWhen(rec.archived))}</div><button class="small primary">Restore</button>`;
+    el.querySelector('button').addEventListener('click', () => restoreHist(which, i));
+    list.appendChild(el);
+  });
+  box.querySelector('.capbtns button').addEventListener('click', () => { box.innerHTML = ''; });
 }
 function setBusy(which, t) { const b = document.getElementById('busy-' + which); if (b) b.textContent = t; }
 function drawProgress(which, canvas, res, rowsDone) {
@@ -1407,7 +1496,7 @@ function renderCrystalRows() {
 function crystalVal(snap, row) {
   if (!snap) return NaN;
   const v = digits(snap.crystals[row]);
-  return v === '' ? NaN : parseInt(v, 10);
+  return v === '' ? 0 : parseInt(v, 10); // a blank box counts as none
 }
 function totals(snap) {
   const t = {};
@@ -1749,7 +1838,7 @@ function renderCrystals() {
     const stacks = snap.res.slots.filter(s => s.assign && s.assign.item && s.assign.item.name === CRYSTAL_ITEM);
     const el = document.createElement('div'); el.className = 'numcard crystal';
     el.innerHTML = `<div class="msg"><b>${which === 'before' ? 'Before' : 'After'}</b> · crystal stacks in this capture${stacks.length ? '' : ': none found'}</div><div class="stacks"></div>` +
-      CRYSTALS.map(([r]) => `<label class="cin" for="cr-${which}-${r.replace(/\W+/g, '')}"><span>${esc(r)}</span><input type="text" inputmode="numeric" id="cr-${which}-${r.replace(/\W+/g, '')}" data-row="${esc(r)}" value="${esc(snap.crystals[r] || '')}" placeholder="0"></label>`).join('');
+      CRYSTALS.map(([r]) => `<label class="cin" for="cr-${which}-${r.replace(/\W+/g, '')}"><span>${esc(r)}</span><input type="text" inputmode="numeric" id="cr-${which}-${r.replace(/\W+/g, '')}" data-row="${esc(r)}" value="${esc(snap.crystals[r] || '')}" placeholder="0 (none)"></label>`).join('');
     const st = el.querySelector('.stacks');
     for (const s of stacks) {
       const d = document.createElement('div'); d.className = 'stack';
@@ -1918,7 +2007,13 @@ $$('input[type=file]').forEach(inp => inp.addEventListener('change', async () =>
   await loadFile(inp.dataset.which, f, f.lastModified || Date.now()); inp.value = '';
 }));
 $$('.marksol').forEach(b => b.addEventListener('click', () => openSolMarker(b.dataset.which)));
-$$('.clear').forEach(b => b.addEventListener('click', () => { snaps[b.dataset.which] = null; persistSnap(b.dataset.which); $('#edit-' + b.dataset.which).innerHTML = ''; setMsg(b.dataset.which, ''); refresh(); }));
+$$('.clear').forEach(b => b.addEventListener('click', async () => {
+  const w = b.dataset.which; if (!snaps[w]) return;
+  await archive(w);
+  snaps[w] = null; persistSnap(w); $('#edit-' + w).innerHTML = ''; setMsg(w, ''); refresh();
+  toast(`${w === 'before' ? 'Before' : 'After'} cleared.`, { label: 'Undo', fn: () => restoreHist(w, 0) });
+}));
+$$('.histbtn').forEach(b => b.addEventListener('click', () => openHistory(b.dataset.which)));
 async function loadFile(which, file, time) {
   try { const bmp = await createImageBitmap(file); await ingest(which, bmp, time); }
   catch (e) { toast('That file could not be opened as an image.'); }
@@ -1959,8 +2054,9 @@ $('#copy-btn').addEventListener('click', async () => {
   learnFromRun();
   toast(ok ? `Copied ${settings.rows.length} values. Paste into the Drop Rate cell of a new column.` : 'Copy was blocked. Select the Paste column in the table and copy it by hand.');
 });
-$('#next-btn').addEventListener('click', () => {
+$('#next-btn').addEventListener('click', async () => {
   learnFromRun();
+  await archive('before');
   snaps.before = snaps.after; snaps.after = null;
   if (snaps.before) { snaps.before.which = 'before'; persistSnap('before'); }
   persistSnap('after');
@@ -2058,10 +2154,15 @@ function nextCol(c) {
   return out;
 }
 let toastTimer = null;
-function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), 4200); }
+function toast(t, action) {
+  const el = $('#toast'); el.textContent = t;
+  if (action) { const b = document.createElement('button'); b.className = 'small gold'; b.textContent = action.label; b.addEventListener('click', () => { el.classList.remove('on'); action.fn(); }); el.appendChild(b); }
+  el.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), action ? 8000 : 4200);
+}
 
 // ---------- boot ----------
 renderPresets();
+renderHistBtns();
 {
   const n = foldDuplicates(), d = pruneLearnedDigits();
   const msg = [n ? `merged ${n} duplicate library entr${n === 1 ? 'y' : 'ies'}` : '', d ? `removed ${d} bad learned digit${d === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
