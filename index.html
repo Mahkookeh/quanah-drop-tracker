@@ -94,6 +94,7 @@ select{min-height:44px;max-width:100%}
 .out th:first-child,.out td:first-child{text-align:left;white-space:normal}
 .out thead th{position:sticky;top:0;background:var(--card);font-weight:700;color:var(--muted)}
 .out .ba{font-size:13px;color:var(--muted);font-weight:400}
+.out .warnline{color:var(--warn);font-weight:700}
 .out td.val{font-variant-numeric:tabular-nums;font-weight:700}
 .out tr.zero td.val{color:var(--muted);font-weight:400}
 .out tr.flag td:first-child::after{content:" •";color:var(--warn);font-weight:800}
@@ -1106,6 +1107,26 @@ const CRYSTAL_ROWS = new Set(CRYSTALS.map(c => c[0]));
 const CRYSTAL_ITEM = '__crystal'; // the three crystals share one icon, so their counts are typed in
 const TOTAL_ROW = 'Total Quanah Crystal';
 const BATTLE_ROWS = { 'Mobs Killed': 'kills', 'EXP Acquired': 'exp' };
+// rows are matched by meaning, not exact spelling ("drop rate %", "Length", "Exp gained"...)
+const ROW_ALIASES = [
+  [/^drop\s*rate/i, 'Drop Rate'],
+  [/^(time|length|duration|session\s*(length|time)|time\s*farmed)\b/i, 'Time'],
+  [/^total\s*quanah\s*crystals?/i, 'Total Quanah Crystal'],
+  [/^giant\s*quanah\s*crystal\s*mass(es)?$/i, 'Giant Quanah Crystal Mass'],
+  [/^quanah\s*crystal\s*mass(es)?$/i, 'Quanah Crystal Mass'],
+  [/^quanah\s*crystals?$/i, 'Quanah Crystals'],
+  [/^sol\s*erda\s*frag(ment)?s?$/i, 'Sol Erda Fragments'],
+  [/^sol\s*erda$/i, 'Sol Erda'],
+  [/^mesos?\b/i, 'Mesos'],
+  [/^(mobs?|monsters?|enemies)\s*(killed|defeated)?$|^kills$/i, 'Mobs Killed'],
+  [/^exp\b(?!.*(coupon|potion|buff|acquisition))/i, 'EXP Acquired'],
+];
+function canon(row) {
+  const r = String(row).trim();
+  for (const [re, name] of ROW_ALIASES) if (re.test(r)) return name;
+  return r;
+}
+const rowIndex = name => settings.rows.findIndex(r => canon(r) === name);
 const SPECIAL = new Set(['Drop Rate', 'Time', 'Mesos', 'Sol Erda Fragments', 'Sol Erda', TOTAL_ROW, ...CRYSTAL_ROWS, ...Object.keys(BATTLE_ROWS)]);
 
 // ---------- storage ----------
@@ -1176,12 +1197,15 @@ const saveBattle = () => { if (!LS.set('qdt-battle', battle)) toast('Could not s
 
 // ---------- snapshots ----------
 const snaps = { before: null, after: null };
-let sessionManual = false;
+// a length typed by hand survives reloads
+const savedLen = LS.get('qdt-len', null);
+let sessionManual = !!(savedLen && savedLen.manual);
 let pasteTarget = null;
 const key = s => s.c + ',' + s.r;
 const itemById = id => lib.items.find(i => i.id === id);
 const itemLabel = it => it ? (it.name === CRYSTAL_ITEM ? 'Quanah crystal (typed in)' : (it.name || 'Ignored')) : 'Unknown';
-const inFarm = name => !!name && name !== CRYSTAL_ITEM && settings.rows.includes(name);
+const lc = t => String(t || '').trim().toLowerCase();
+const inFarm = name => !!name && name !== CRYSTAL_ITEM && settings.rows.some(r => lc(r) === lc(name));
 const counted = it => !!it && inFarm(it.name);
 
 let dbp = null;
@@ -1480,16 +1504,16 @@ function crystalRowNums() {
   return CRYSTALS.map(([r], i) => {
     const typed = parseInt((settings.crystalRows || [])[i], 10);
     if (typed > 0) return typed;
-    const idx = settings.rows.indexOf(r);
+    const idx = rowIndex(r);
     return idx >= 0 ? r0 + idx : 0;
   });
 }
 function renderCrystalRows() {
   const box = $('#crystal-rows'); if (!box) return;
-  box.classList.toggle('hidden', !settings.rows.includes(TOTAL_ROW));
+  box.classList.toggle('hidden', rowIndex(TOTAL_ROW) < 0);
   const r0 = parseInt(settings.firstRow, 10) || 2;
   CRYSTALS.forEach(([r], i) => {
-    const inp = $('#cr-row-' + i); const idx = settings.rows.indexOf(r);
+    const inp = $('#cr-row-' + i); const idx = rowIndex(r);
     inp.placeholder = idx >= 0 ? String(r0 + idx) : '?';
     if (document.activeElement !== inp) inp.value = (settings.crystalRows || [])[i] || '';
   });
@@ -1504,7 +1528,7 @@ function crystalVal(snap, row) {
 function totals(snap) {
   const t = {};
   if (!snap || !snap.res.slots) return t;
-  for (const s of snap.res.slots) if (s.assign && counted(s.assign.item)) t[s.assign.item.name] = (t[s.assign.item.name] || 0) + slotCount(snap, s);
+  for (const s of snap.res.slots) if (s.assign && counted(s.assign.item)) t[lc(s.assign.item.name)] = (t[lc(s.assign.item.name)] || 0) + slotCount(snap, s);
   return t;
 }
 const digits = t => (t == null ? '' : String(t)).replace(/[^0-9]/g, '');
@@ -1537,7 +1561,8 @@ function buildColumn() {
   const nb = B ? numbers(B) : null, na = A ? numbers(A) : null;
   const F = settings.formulas;
   const rows = [];
-  for (const row of settings.rows) {
+  for (const label of settings.rows) {
+    const row = canon(label);
     let before = '', after = '', text = '', flag = false, missing = false, zero = false, show = '';
     if (row === 'Drop Rate') { text = settings.dropRate || ''; missing = !text; show = text; }
     else if (row === 'Time') {
@@ -1567,7 +1592,7 @@ function buildColumn() {
       if (isNaN(a) || isNaN(b)) missing = true;
       else { text = F && b && a !== b ? `=${a}-${b}` : String(a - b); show = (a - b).toLocaleString(); zero = a === b; }
     } else if (row === TOTAL_ROW) {
-      const parts = CRYSTALS.map(([r, mult]) => ({ r, mult, i: settings.rows.indexOf(r), b: crystalVal(B, r), a: crystalVal(A, r) }));
+      const parts = CRYSTALS.map(([r, mult]) => ({ r, mult, i: rowIndex(r), b: crystalVal(B, r), a: crystalVal(A, r) }));
       if (parts.some(p => isNaN(p.a) || isNaN(p.b))) missing = true;
       else {
         const v = parts.reduce((t, p) => t + (p.a - p.b) * p.mult, 0);
@@ -1579,13 +1604,14 @@ function buildColumn() {
         zero = v === 0;
       }
     } else {
-      const b = tb[row] || 0, a = ta[row] || 0;
+      const b = tb[lc(row)] || 0, a = ta[lc(row)] || 0;
+      if (!lib.items.some(i => lc(i.name) === lc(row))) flag = 'No item in your library has this name yet, so it counts 0.';
       before = b.toLocaleString(); after = a.toLocaleString();
       text = F && b && a !== b ? `=${a}-${b}` : String(a - b);
       show = (a - b).toLocaleString();
       zero = a === b;
     }
-    rows.push({ row, before, after, text, flag, missing, zero, show });
+    rows.push({ row: label.trim(), canon: row !== label.trim() ? row : '', before, after, text, flag, missing, zero, show });
   }
   return rows;
 }
@@ -1606,7 +1632,7 @@ function renderOutput() {
   renderCrystalRows();
   const rows = buildColumn();
   const ready = snaps.before && snaps.after && snaps.before.res.slots && snaps.after.res.slots;
-  $('#out-body').innerHTML = rows.map(r => `<tr class="${r.zero ? 'zero' : ''} ${r.missing ? 'missing' : ''}"><td>${esc(r.row)}${r.before || r.after ? `<div class="ba num">${esc(r.before)} → ${esc(r.after)}</div>` : ''}</td><td class="val">${r.missing ? 'missing' : esc(r.show)}</td></tr>`).join('');
+  $('#out-body').innerHTML = rows.map(r => `<tr class="${r.zero ? 'zero' : ''} ${r.missing ? 'missing' : ''}"><td>${esc(r.row)}${r.canon ? `<div class="ba">read as ${esc(r.canon)}</div>` : ''}${r.flag ? `<div class="ba warnline">${esc(r.flag)}</div>` : ''}${r.before || r.after ? `<div class="ba num">${esc(r.before)} → ${esc(r.after)}</div>` : ''}</td><td class="val">${r.missing ? 'missing' : esc(r.show)}</td></tr>`).join('');
   const is = issues();
   const st = $('#out-status');
   if (!ready) { st.className = 'msg'; st.textContent = !snaps.before ? 'Waiting for the Before capture.' : 'Waiting for the After capture.'; }
@@ -1741,7 +1767,7 @@ function learnFromRun() {
 // ---------- review UI ----------
 // Item names live in the library; each farm's row list decides which names are counted.
 function namePicker(selected) {
-  const rows = settings.rows.filter(r => !SPECIAL.has(r));
+  const rows = settings.rows.map(r => r.trim()).filter(r => r && !SPECIAL.has(canon(r)));
   const others = [...new Set(lib.items.map(i => i.name).filter(n => n && n !== CRYSTAL_ITEM && !rows.includes(n)))].sort((a, b) => a.localeCompare(b));
   const opt = (v, label) => `<option value="${esc(v)}"${v === selected ? ' selected' : ''}>${esc(label)}</option>`;
   return `<select class="np" aria-label="Item name">${opt('', 'Choose a name…')}<optgroup label="Rows in this farm">${rows.map(r => opt(r, r)).join('')}</optgroup>` +
@@ -2051,7 +2077,8 @@ $('#sheet-col').value = settings.col || '';
 [0, 1, 2].forEach(i => $('#cr-row-' + i).addEventListener('input', e => { settings.crystalRows[i] = digits(e.target.value); saveSettings(); renderOutput(); }));
 $('#sheet-col').addEventListener('input', e => { settings.col = e.target.value.trim().toUpperCase(); saveSettings(); renderOutput(); });
 $('#drop-rate').addEventListener('input', e => { settings.dropRate = e.target.value.trim(); saveSettings(); renderOutput(); });
-$('#session-len').addEventListener('input', () => { sessionManual = true; renderOutput(); });
+if (sessionManual) $('#session-len').value = savedLen.value || '';
+$('#session-len').addEventListener('input', e => { sessionManual = true; LS.set('qdt-len', { manual: true, value: e.target.value }); renderOutput(); });
 $('#use-formulas').checked = !!settings.formulas;
 $('#use-formulas').addEventListener('change', e => { settings.formulas = e.target.checked; saveSettings(); renderOutput(); });
 $('#copy-btn').addEventListener('click', async () => {
@@ -2068,7 +2095,7 @@ $('#next-btn').addEventListener('click', async () => {
   snaps.before = snaps.after; snaps.after = null;
   if (snaps.before) { snaps.before.which = 'before'; persistSnap('before'); }
   persistSnap('after');
-  sessionManual = false; $('#session-len').value = '';
+  sessionManual = false; $('#session-len').value = ''; LS.set('qdt-len', null);
   if (/^[A-Z]{1,3}$/.test(settings.col || '')) { settings.col = nextCol(settings.col); $('#sheet-col').value = settings.col; saveSettings(); }
   $('#edit-before').innerHTML = $('#edit-after').innerHTML = '';
   setMsg('after', ''); refresh();
@@ -2191,7 +2218,7 @@ refresh();
     const rec = await idbGet(which);
     if (rec && rec.blob) { try { const bmp = await createImageBitmap(rec.blob); const { canvas, img } = toImage(bmp); await setImage(which, canvas, img, rec.time, { restored: true }); } catch (e) { console.warn(e); } }
   }
-  autoLength(); refresh();
+  if (!sessionManual) autoLength(); refresh();
 })();
 window.__qdt = { snaps, lib: () => lib, battle: () => battle, buildColumn, ingest, refresh, openSolMarker, settings: () => settings };
 }
