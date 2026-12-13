@@ -51,7 +51,7 @@ select{min-height:44px;max-width:100%}
 .shot{position:relative;background:var(--panel);border-radius:10px;aspect-ratio:1386/684;display:grid;place-items:center;overflow:hidden}
 .shot canvas{width:100%;height:100%;display:block;cursor:pointer}
 .shot .empty{color:var(--muted);text-align:center;padding:12px;font-size:15px}
-.shot .busy{position:absolute;inset:0;display:grid;place-items:center;background:color-mix(in srgb,var(--card) 70%,transparent);font-weight:700}
+.shot .busy{position:absolute;right:8px;bottom:8px;padding:6px 12px;border-radius:8px;background:var(--ink);color:var(--bg);font-weight:700;font-size:14px}
 .battle{background:var(--card);color:var(--ink);border-radius:14px;padding:14px;margin-top:16px;display:flex;flex-direction:column;gap:10px}
 .battle.drop{outline:3px dashed var(--gold)}
 .battle.armed{outline:3px solid var(--gold)}
@@ -72,6 +72,10 @@ select{min-height:44px;max-width:100%}
 .main{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,400px);gap:28px;padding:28px max(4vw,16px);max-width:1320px;margin:0 auto}
 .side{position:sticky;top:12px;align-self:start;display:flex;flex-direction:column;gap:12px}
 .panel{background:var(--panel);border-radius:14px;padding:16px}
+.crows{margin-top:10px;display:flex;flex-direction:column;gap:6px}
+.crin{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.crin label{display:flex;flex-direction:column;font-size:13px;color:var(--muted);font-weight:700;gap:2px}
+.crin input{width:100%;color:var(--ink)}
 .farm{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
 .farm label{font-size:14px;color:var(--muted);font-weight:600}
 .farmrow{display:flex;gap:6px;flex-wrap:wrap}
@@ -263,7 +267,16 @@ textarea{width:100%;min-height:160px;font-size:14px}
         <label for="session-len">Length (h:mm:ss)<input id="session-len" type="text" inputmode="numeric" placeholder="0:46:22"></label>
         <label for="sheet-col">Sheet column for this run<input id="sheet-col" type="text" maxlength="3" autocapitalize="characters" placeholder="E"></label>
       </div>
-      <p class="msg" style="margin:6px 0 0">The column letter is used in the Total Quanah Crystal formula (like =E4+E5*10+E6*100). It moves on one letter each time you start the next run.</p>
+      <p class="msg" style="margin:6px 0 0">Moves on one letter each time you start the next run.</p>
+      <div id="crystal-rows" class="crows">
+        <div class="msg"><b>Total Quanah Crystal</b> adds these sheet rows (blank = worked out from the row list):</div>
+        <div class="crin">
+          <label for="cr-row-0">Crystals<input id="cr-row-0" type="text" inputmode="numeric"></label>
+          <label for="cr-row-1">Mass ×10<input id="cr-row-1" type="text" inputmode="numeric"></label>
+          <label for="cr-row-2">Giant ×100<input id="cr-row-2" type="text" inputmode="numeric"></label>
+        </div>
+        <div class="msg num" id="cr-preview"></div>
+      </div>
       <label class="toggle"><input type="checkbox" id="use-formulas">Write changes as formulas, like =4539-2100</label>
     </div>
     <div class="panel">
@@ -552,27 +565,70 @@ textarea{width:100%;min-height:160px;font-size:14px}
     }
     return n ? hit / n : 0;
   }
+  // Fast path: each example's masked pixels as offsets into the image, with its sums precomputed.
+  const prepCache = new WeakMap();
+  function prep(t, stride) {
+    let p = prepCache.get(t);
+    if (p && p.stride === stride) return p;
+    const offs = [], tv = [];
+    for (let yy = 0; yy < t.h; yy++) for (let xx = 0; xx < t.w; xx++) { const i = yy * t.w + xx; if (t.m[i]) { offs.push(yy * stride + xx); tv.push(t.g[i]); } }
+    let sb = 0, sbb = 0; for (const v of tv) { sb += v; sbb += v * v; }
+    const n = tv.length;
+    p = { stride, offs: Int32Array.from(offs), tv: Float32Array.from(tv), n, sb, vb: sbb - sb * sb / n, mc: n };
+    prepCache.set(t, p);
+    return p;
+  }
+  function fastScore(G, base, p) {
+    const g = G.g, offs = p.offs, tv = p.tv, n = p.n;
+    if (n < 12 || p.vb < 1e-3) return -1;
+    let sa = 0, saa = 0, sab = 0;
+    for (let k = 0; k < n; k++) { const a = g[base + offs[k]]; sa += a; saa += a * a; sab += a * tv[k]; }
+    const va = saa - sa * sa / n; if (va < 1e-3) return -1;
+    return (sab - sa * p.sb / n) / Math.sqrt(va * p.vb);
+  }
+  const groupCache = new WeakMap();
+  function groups(font) {
+    let g = groupCache.get(font);
+    if (g && g.len === font.length) return g;
+    const by = {};
+    for (const t of font) (by[t.d] = by[t.d] || []).push(t);
+    // a few spread-out representatives per digit for the first pass
+    const reps = {};
+    for (const [d, arr] of Object.entries(by)) { const step = Math.max(1, Math.floor(arr.length / 4)); reps[d] = arr.filter((_, i) => i % step === 0).slice(0, 4); }
+    g = { len: font.length, by, reps };
+    groupCache.set(font, g);
+    return g;
+  }
   function readCount(G, sx, sy, font, opts) {
     opts = opts || {};
-    const by = sy + INV.CY - 2, bx = sx - 4, bandH = INV.CH + 4, bandW = INV.SLOT + 8;
-    const band = { w: bandW, h: bandH, m: darkMap(G.raw || G, bx, by, bandW, bandH) };
     let x = sx + INV.CX, out = '', minS = 1, stopScore = -1, stopDigit = null, stopOutline = 0;
     const y = sy + INV.CY, cells = [];
-    for (let k = 0; k < 6; k++) {
-      let best = { s: -2 };
-      const perDigit = {};
-      for (const t of font) {
-        if (opts.exclude && opts.exclude(t)) continue;
+    const fontUse = opts.exclude ? font.filter(t => !opts.exclude(t)) : font;
+    const gr = groups(fontUse);
+    const W = G.w;
+    const inside = (px, py) => px - 3 >= 0 && py - 2 >= 0 && px + 20 < G.w && py + INV.CH + 2 < G.h;
+    const scoreSet = (list, px, py) => {
+      const res = {};
+      for (const t of list) {
+        const p = prep(t, W);
+        let b = null;
         for (let dy = -1; dy <= 1; dy++) for (let dx = -2; dx <= 2; dx++) {
-          const s = exampleScore(G, band, bx, by, x + dx, y + dy, t);
-          if (s > best.s) best = { s, dx, dy, t };
-          if (!perDigit[t.d] || s > perDigit[t.d].s) perDigit[t.d] = { s, dx, dy, t };
+          const sc = fastScore(G, (py + dy) * W + (px + dx), p);
+          if (!b || sc > b.s) b = { s: sc, dx, dy, t, mc: p.mc };
         }
+        if (!res[t.d] || b.s > res[t.d].s) res[t.d] = b;
       }
-      if (!UNION && best.t) {
-        const mc = c => c.t.m.reduce((a, b) => a + b, 0);
-        for (const c of Object.values(perDigit)) if (c.s >= best.s - 0.03 && mc(c) > mc(best)) best = c;
-      }
+      return res;
+    };
+    for (let k = 0; k < 6; k++) {
+      if (!inside(x, y)) break;
+      // pass 1: representatives of every digit; pass 2: every example of the three most likely digits
+      const r1 = scoreSet(Object.values(gr.reps).flat(), x, y);
+      const top = Object.values(r1).sort((a, b) => b.s - a.s).slice(0, 3).map(c => c.t.d);
+      const perDigit = scoreSet(top.flatMap(d => gr.by[d]), x, y);
+      let best = { s: -2 };
+      for (const c of Object.values(perDigit)) if (c.s > best.s) best = c;
+      if (best.t) for (const c of Object.values(perDigit)) if (c.s >= best.s - 0.03 && c.mc > best.mc) best = c;
       const need = opts.minScore || 0.75;
       const of = best.t ? outlineFrac(G, x + best.dx, y + best.dy, best.t) : 0;
       if (opts.debug) opts.debug.push({ k, d: best.t && best.t.d, s: best.s, of });
@@ -633,19 +689,24 @@ textarea{width:100%;min-height:160px;font-size:14px}
 
   // ---------- Segmented numbers (meso bar, Sol Erda widget) ----------
   // polarity: 'dark' = dark text on light; 'light' = light text on dark.
-  function segment(G, box, polarity, thr, band) {
+  function segment(G, box, polarity, thr, band, fixedH) {
     const C = crop(G, box.x, box.y, box.w, box.h);
     const ink = new Uint8Array(C.w * C.h);
     for (let i = 0; i < ink.length; i++) ink[i] = polarity === 'dark' ? (C.g[i] < thr ? 1 : 0) : (C.g[i] > thr ? 1 : 0);
+    let bandY = null;
     if (band) {
-      // keep only the rows where the text's bright cores are; drops glowing bar edges above/below the digits
+      // split digits using only the rows where the text's bright centres are (drops glowing bar edges above and
+      // below the digits). The centre brightness adapts to the capture: blurry captures never reach full white.
+      const vals = Array.from(C.g).sort((a, b) => a - b);
+      const coreThr = Math.min(band, vals[Math.floor(vals.length * 0.985)] - 25);
       const core = []; let mx = 0;
-      for (let y = 0; y < C.h; y++) { let n = 0; for (let x = 0; x < C.w; x++) if (C.g[y * C.w + x] > band) n++; core.push(n); if (n > mx) mx = n; }
+      for (let y = 0; y < C.h; y++) { let n = 0; for (let x = 0; x < C.w; x++) if (C.g[y * C.w + x] > coreThr) n++; core.push(n); if (n > mx) mx = n; }
       if (mx > 0) {
         let y1 = 0, y2 = C.h - 1;
         while (y1 < C.h && core[y1] < 0.2 * mx) y1++;
         while (y2 > 0 && core[y2] < 0.2 * mx) y2--;
         for (let y = 0; y < C.h; y++) if (y < y1 || y > y2) for (let x = 0; x < C.w; x++) ink[y * C.w + x] = 0;
+        bandY = (y1 + y2) / 2;
       }
     }
     const colHas = []; for (let x = 0; x < C.w; x++) { let s = 0; for (let y = 0; y < C.h; y++) s += ink[y * C.w + x]; colHas.push(s); }
@@ -656,7 +717,8 @@ textarea{width:100%;min-height:160px;font-size:14px}
       let x2 = x; while (x2 < C.w && colHas[x2]) x2++;
       let y1 = C.h, y2 = -1;
       for (let yy = 0; yy < C.h; yy++) for (let xx = x; xx < x2; xx++) if (ink[yy * C.w + xx]) { if (yy < y1) y1 = yy; if (yy > y2) y2 = yy; }
-      glyphs.push({ x: x, y: y1, w: x2 - x, h: y2 - y1 + 1 });
+      if (bandY != null && fixedH) glyphs.push({ x: x, y: Math.round(bandY - fixedH / 2), w: x2 - x, h: fixedH, small: y2 - y1 + 1 < 4 });
+      else glyphs.push({ x: x, y: y1, w: x2 - x, h: y2 - y1 + 1 });
       x = x2;
     }
     return { C, glyphs };
@@ -689,11 +751,11 @@ textarea{width:100%;min-height:160px;font-size:14px}
     return best;
   }
   function readSegmented(G, box, spec, font) {
-    const { C, glyphs } = segment(G, box, spec.polarity, spec.thr, spec.band);
+    const { C, glyphs } = segment(G, box, spec.polarity, spec.thr, spec.band, spec.glyphH);
     const minH = spec.minH || 0;
     const parts = [];
     for (const gl of glyphs) {
-      if (gl.h < minH) { parts.push({ gl, d: spec.small || '', skip: true }); continue; }
+      if (gl.small || gl.h < minH) { parts.push({ gl, d: spec.small || '', skip: true }); continue; }
       const r = classifyGlyph(C, gl, font);
       const ok = r.s >= 0.8;
       parts.push({ gl, d: ok ? r.d : '?', s: r.s });
@@ -716,7 +778,7 @@ textarea{width:100%;min-height:160px;font-size:14px}
   }
 
   const MESO_SPEC = { polarity: 'dark', thr: 190, minH: 9, small: '', strip: /[^0-9]/g };
-  const SOLTXT_SPEC = { polarity: 'light', thr: 150, band: 195, minH: 6, small: '', strip: /[^0-9\/]/g };
+  const SOLTXT_SPEC = { polarity: 'light', thr: 150, band: 195, glyphH: 11, minH: 6, small: '', strip: /[^0-9\/]/g };
   const BAT_SPEC = { polarity: 'light', thr: 110, minH: 10, small: '', strip: /[^0-9]/g };
   // Battle Analysis window: anchor = the static label column (Battle Duration / Enemies Defeated / Mesos Acquired)
   const BAT = { KILLS: { x: 208, y: 38, w: 250, h: 34 }, EXP: { x: 1162, y: 18, w: 276, h: 36 } };
@@ -743,7 +805,9 @@ textarea{width:100%;min-height:160px;font-size:14px}
     }
     const cc = crop(G, cb.x, cb.y, SOL.COUNT.w, SOL.COUNT.h);
     r.solCount = { text: best.s > 0.9 ? best.v : '?', conf: best.s, vec: Array.from(cc.g, x => Math.round(x)) };
-    r.valid = /^[0-9?]{1,4}[\/?]1?000$/.test(r.gauge.text);
+    const gm = r.gauge.text.match(/^([0-9?]{1,4})[\/?]1?000$/);
+    r.valid = !!gm;
+    if (gm) r.gauge.text = gm[1] + '/1000'; // the "/" itself sometimes isn't recognised; the layout is fixed anyway
     return r;
   }
   function refineSol(G, T, x, y, rad) {
@@ -798,7 +862,7 @@ textarea{width:100%;min-height:160px;font-size:14px}
       for (const c of slashCands(G, T, reg)) if ((r = attempt(c.x, c.y, 0))) return r;
       if ((r = attempt(opts.region.x, opts.region.y, 40))) return r;
     }
-    if (opts.hint && (r = attempt(opts.hint.x, opts.hint.y, 30))) return r;
+    if (opts.hint && ((r = attempt(opts.hint.x, opts.hint.y, 0)) || (r = attempt(opts.hint.x, opts.hint.y, 6)))) return r;
     for (const c of slashCands(G, T)) if ((r = attempt(c.x, c.y, 0))) return r;
     // last resort: whole-frame search (works when the background behind the widget is plain)
     const a = findAnchor(G, T.sol);
@@ -913,7 +977,7 @@ textarea{width:100%;min-height:160px;font-size:14px}
   function normalize(img, T) {
     const G = toGray(img), Gc = down(G, 4);
     const a = findAnchor(G, T.inv, Gc);
-    if (a.s > 0.85) return { img, k: 1 };
+    if (a.s > 0.85) return { img, k: 1, invAnchor: a };
     const b = findAnchor(G, T.bat, Gc);
     if (b.s > 0.85) return { img, k: 1 };
     const ds = detectScale(G, T);
@@ -922,28 +986,33 @@ textarea{width:100%;min-height:160px;font-size:14px}
   }
 
   // ---------- Full analysis ----------
-  function analyze(img, T, lib, opts) {
+  // Step-by-step analysis: yields after the anchor is found and after each inventory row, so a page can
+  // draw progress. analyze() below just runs it to the end.
+  function* analyzeIter(img, T, lib, opts) {
+    opts = opts || {};
     const G = toGray(img);
-    const Gc = down(G, 4);
-    const res = { w: img.w, h: img.h };
-    // inventory
-    const inv = findAnchor(G, T.inv, Gc);
+    const res = { w: img.w, h: img.h, G };
+    const inv = opts.invAnchor && opts.invAnchor.s > 0.85 ? opts.invAnchor : findAnchor(G, T.inv, down(G, 4));
     res.invAnchor = inv;
+    yield { stage: 'anchor', res };
     if (inv.s > 0.6) {
       const slots = [];
-      for (let r = 0; r < 8; r++) for (let c = 0; c < 16; c++) {
-        const sx = inv.x + INV.DX[c], sy = inv.y + INV.DY[r];
-        if (sx < 0 || sy < 0 || sx + INV.SLOT > img.w || sy + INV.SLOT > img.h) { slots.push({ c, r, missing: true }); continue; }
-        if (slotIsEmpty(img, sx, sy)) { slots.push({ c, r, empty: true }); continue; }
-        const cnt = readCount(G, sx, sy, lib.fonts.count);
-        slots.push({ c, r, x: sx, y: sy, fp: fingerprint(img, sx, sy, cnt.cells), count: cnt.text, countConf: cnt.conf, stopScore: cnt.stopScore, cells: cnt.cells });
+      res.slots = slots;
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 16; c++) {
+          const sx = inv.x + INV.DX[c], sy = inv.y + INV.DY[r];
+          if (sx < 0 || sy < 0 || sx + INV.SLOT > img.w || sy + INV.SLOT > img.h) { slots.push({ c, r, missing: true }); continue; }
+          if (slotIsEmpty(img, sx, sy)) { slots.push({ c, r, empty: true }); continue; }
+          const cnt = readCount(G, sx, sy, lib.fonts.count);
+          slots.push({ c, r, x: sx, y: sy, fp: fingerprint(img, sx, sy, cnt.cells), count: cnt.text, countConf: cnt.conf, stopScore: cnt.stopScore, cells: cnt.cells });
+        }
+        yield { stage: 'row', row: r, res };
       }
       // image quality: crisp game captures read at ~1.0; blurry/compressed screenshots lower.
       const confs = slots.filter(s => s.count).map(s => s.countConf).sort((a, b) => a - b);
       const med = confs.length ? confs[confs.length >> 1] : 1;
       res.quality = med;
       for (const s of slots) {
-        if (!s.count && s.empty) continue;
         if (s.empty || s.missing) continue;
         if (med < 0.95 && s.stopScore >= 0.74 * med) {
           const cnt = readCount(G, s.x, s.y, lib.fonts.count, { minScore: 0.74 * med });
@@ -952,20 +1021,23 @@ textarea{width:100%;min-height:160px;font-size:14px}
         }
         if (!s.count || s.countConf < Math.min(0.9, med - 0.1) || s.stopScore > Math.max(0.7, 0.8 * med)) s.unsure = true;
       }
-      res.slots = slots;
       const mb = { x: inv.x + INV.MESO.x, y: inv.y + INV.MESO.y, w: INV.MESO.w, h: INV.MESO.h };
       res.mesoBox = mb;
       res.meso = readSegmented(G, mb, MESO_SPEC, lib.fonts.meso);
+      yield { stage: 'counts', res };
     }
     // Sol Erda widget
     const so = locateSol(G, T, lib, opts);
     res.solAnchor = so ? { x: so.origin.x, y: so.origin.y, s: so.frameScore, unsure: !!so.unsure } : { x: -1, y: -1, s: 0 };
     if (so) Object.assign(res, { gaugeBox: so.gaugeBox, fragBox: so.fragBox, solCountBox: so.solCountBox, gauge: so.gauge, frag: so.frag, solCount: so.solCount });
-    res.G = G;
     return res;
   }
+  function analyze(img, T, lib, opts) {
+    const it = analyzeIter(img, T, lib, opts);
+    for (;;) { const s = it.next(); if (s.done) return s.value; }
+  }
 
-  const api = { exampleValid, outlineFrac, normalize, detectScale, resampleRGBA, resizeGray, locateSol, readSol, readBattle, slashCands, BAT, BAT_SPEC, learnCount, setUnion: v => { UNION = v; }, blur3, glyphExample, exampleScore, darkMap, slotBg, INV, SOL, FP, toGray, down, crop, cropRGBA, nccVec, matchTemplate, findAnchor, fingerprint, fpScore, slotIsEmpty, readCount, readSegmented, learnSegmented, segment, glyphVec, analyze, MESO_SPEC, SOLTXT_SPEC };
+  const api = { analyzeIter, exampleValid, outlineFrac, normalize, detectScale, resampleRGBA, resizeGray, locateSol, readSol, readBattle, slashCands, BAT, BAT_SPEC, learnCount, setUnion: v => { UNION = v; }, blur3, glyphExample, exampleScore, darkMap, slotBg, INV, SOL, FP, toGray, down, crop, cropRGBA, nccVec, matchTemplate, findAnchor, fingerprint, fpScore, slotIsEmpty, readCount, readSegmented, learnSegmented, segment, glyphVec, analyze, MESO_SPEC, SOLTXT_SPEC };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.QEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
@@ -1012,8 +1084,8 @@ const LS = {
 const seedLib = () => migrateLib({ v: 1, items: QSEED.items.map(it => ({ id: it.id, name: it.row, refs: it.refs.map(r => ({ ...r })), thumb: it.thumb, guess: !!it.guess })), learned: { count: [], meso: [], sol: [], solcnt: [], bat: [] } });
 let settings = Object.assign({ rows: DEFAULT_ROWS.slice(), dropRate: '374', formulas: true, col: 'E', firstRow: 2 }, LS.get('qdt-settings', {}));
 // presets: each farm keeps its own rows, drop rate and sheet column
-const PRESET_FIELDS = ['rows', 'dropRate', 'col', 'firstRow'];
-const presetOf = src => ({ rows: src.rows.slice(), dropRate: src.dropRate, col: src.col, firstRow: src.firstRow || 2 });
+const PRESET_FIELDS = ['rows', 'dropRate', 'col', 'firstRow', 'crystalRows'];
+const presetOf = src => ({ rows: src.rows.slice(), dropRate: src.dropRate, col: src.col, firstRow: src.firstRow || 2, crystalRows: (src.crystalRows || ['', '', '']).slice() });
 if (!settings.presets || !Object.keys(settings.presets).length) { settings.presets = { '3-3 Farm': presetOf(settings) }; settings.active = '3-3 Farm'; }
 if (!settings.presets[settings.active]) settings.active = Object.keys(settings.presets)[0];
 for (const pr of Object.values(settings.presets)) {
@@ -1025,6 +1097,7 @@ function loadPreset(name) {
   const pr = settings.presets[name];
   for (const f of PRESET_FIELDS) settings[f] = Array.isArray(pr[f]) ? pr[f].slice() : pr[f];
   if (!settings.firstRow) settings.firstRow = 2;
+  if (!Array.isArray(settings.crystalRows)) settings.crystalRows = ['', '', ''];
 }
 loadPreset(settings.active);
 let lib = LS.get('qdt-lib', null) || seedLib();
@@ -1106,13 +1179,14 @@ function toImage(source) {
 async function ingest(which, source, time, opts) {
   opts = opts || {};
   const busyIn = which === 'battle' || !which ? $('#battle-list') : $('#shot-' + which);
-  const busy = document.createElement('div'); busy.className = 'busy'; busy.textContent = 'Reading capture…';
+  const busy = document.createElement('div'); busy.className = 'busy'; busy.id = 'busy-' + which; busy.textContent = 'Finding the inventory…';
   if (which === 'before' || which === 'after') { busyIn.appendChild(busy); setMsg(which, ''); } else { $('#battle-msg').textContent = 'Reading capture…'; }
   await nextFrame();
   try {
     let { canvas, img } = toImage(source);
     // screenshots from other resolutions (e.g. 2560x1600) are resized to the 1440p layout first
     const n = E.normalize(img, T);
+    opts.invAnchor = n.invAnchor;
     if (n.k !== 1) {
       const c2 = document.createElement('canvas'); c2.width = n.img.w; c2.height = n.img.h;
       c2.getContext('2d').putImageData(new ImageData(n.img.data, n.img.w, n.img.h), 0, 0);
@@ -1136,7 +1210,18 @@ async function ingest(which, source, time, opts) {
 }
 async function setImage(which, c, img, time, opts) {
   opts = opts || {};
-  const res = E.analyze(img, T, { fonts: fonts() }, { hint: settings.solPos });
+  // read step by step, drawing each finished row so you can watch it work
+  const it = E.analyzeIter(img, T, { fonts: fonts() }, { hint: settings.solPos, invAnchor: opts.invAnchor });
+  let res;
+  for (;;) {
+    const st = it.next();
+    if (st.done) { res = st.value; break; }
+    const ev = st.value;
+    const rowsDone = ev.stage === 'row' ? ev.row + 1 : ev.stage === 'counts' ? 8 : 0;
+    drawProgress(which, c, ev.res, rowsDone);
+    setBusy(which, ev.stage === 'anchor' ? (ev.res.invAnchor.s > 0.6 ? 'Reading row 1 of 8…' : 'Looking for the Sol Erda counter…') : ev.stage === 'row' ? (rowsDone < 8 ? `Reading row ${rowsDone + 1} of 8…` : 'Checking blurry numbers…') : 'Looking for the Sol Erda counter…');
+    await nextFrame();
+  }
   if (!res.slots && !opts.restored) {
     const b = E.readBattle(res.G, T, { fonts: fonts() });
     if (b) { addBattle(b, c, time); toast('That was a Battle Analysis screenshot, so it was added there.'); return; }
@@ -1155,6 +1240,22 @@ function rememberSol(res) {
     const p = settings.solPos;
     if (!p || p.x !== res.solAnchor.x || p.y !== res.solAnchor.y) { settings.solPos = { x: res.solAnchor.x, y: res.solAnchor.y }; saveSettings(); }
   }
+}
+function setBusy(which, t) { const b = document.getElementById('busy-' + which); if (b) b.textContent = t; }
+function drawProgress(which, canvas, res, rowsDone) {
+  const shot = $('#shot-' + which);
+  let cv = shot.querySelector('canvas.prog');
+  if (!cv) { shot.querySelectorAll('canvas,.empty').forEach(n => n.remove()); cv = document.createElement('canvas'); cv.className = 'prog'; shot.prepend(cv); }
+  if (!res.invAnchor || res.invAnchor.s <= 0.6) return;
+  const gb = gridBox(res);
+  if (cv.width !== gb.w) { cv.width = gb.w; cv.height = gb.h; }
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#ddd'; ctx.fillRect(0, 0, gb.w, gb.h);
+  ctx.drawImage(canvas, gb.x, gb.y, gb.w, gb.h, 0, 0, gb.w, gb.h);
+  ctx.lineWidth = 3; ctx.strokeStyle = '#f5b82e';
+  for (const s of res.slots || []) if (!s.empty && !s.missing) ctx.strokeRect(s.x - gb.x + 2, s.y - gb.y + 2, E.INV.SLOT - 4, E.INV.SLOT - 4);
+  // rows not read yet are faded
+  if (rowsDone < 8) { const y0 = res.invAnchor.y + E.INV.DY[rowsDone] - gb.y - 2; ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.fillRect(0, y0, gb.w, gb.h - y0); }
 }
 function setMsg(which, t, bad) { const m = $('#msg-' + which); m.textContent = t; m.classList.toggle('bad', !!bad); }
 function addMsg(which, t) { $('#msg-' + which).textContent += t; }
@@ -1281,6 +1382,28 @@ function identify(snap) {
   }
 }
 const slotCount = (snap, s) => snap.countFix[key(s)] != null ? snap.countFix[key(s)] : (parseInt(s.count, 10) || 0);
+// sheet row numbers the Total Quanah Crystal formula points at: typed per farm, or worked out from the row list
+function crystalRowNums() {
+  const r0 = parseInt(settings.firstRow, 10) || 2;
+  return CRYSTALS.map(([r], i) => {
+    const typed = parseInt((settings.crystalRows || [])[i], 10);
+    if (typed > 0) return typed;
+    const idx = settings.rows.indexOf(r);
+    return idx >= 0 ? r0 + idx : 0;
+  });
+}
+function renderCrystalRows() {
+  const box = $('#crystal-rows'); if (!box) return;
+  box.classList.toggle('hidden', !settings.rows.includes(TOTAL_ROW));
+  const r0 = parseInt(settings.firstRow, 10) || 2;
+  CRYSTALS.forEach(([r], i) => {
+    const inp = $('#cr-row-' + i); const idx = settings.rows.indexOf(r);
+    inp.placeholder = idx >= 0 ? String(r0 + idx) : '?';
+    if (document.activeElement !== inp) inp.value = (settings.crystalRows || [])[i] || '';
+  });
+  const col = (settings.col || 'E').toUpperCase(), nums = crystalRowNums();
+  $('#cr-preview').textContent = nums.every(Boolean) ? `Formula: =${col}${nums[0]}+${col}${nums[1]}*10+${col}${nums[2]}*100` : 'Type the three row numbers.';
+}
 function crystalVal(snap, row) {
   if (!snap) return NaN;
   const v = digits(snap.crystals[row]);
@@ -1357,9 +1480,9 @@ function buildColumn() {
       else {
         const v = parts.reduce((t, p) => t + (p.a - p.b) * p.mult, 0);
         show = v.toLocaleString();
-        const col = (settings.col || '').trim().toUpperCase(), r0 = parseInt(settings.firstRow, 10) || 2;
-        text = F && /^[A-Z]{1,3}$/.test(col) && parts.every(p => p.i >= 0)
-          ? '=' + parts.map(p => col + (r0 + p.i) + (p.mult > 1 ? '*' + p.mult : '')).join('+')
+        const col = (settings.col || '').trim().toUpperCase(), nums = crystalRowNums();
+        text = F && /^[A-Z]{1,3}$/.test(col) && nums.every(Boolean)
+          ? '=' + parts.map((p, i) => col + nums[i] + (p.mult > 1 ? '*' + p.mult : '')).join('+')
           : String(v);
         zero = v === 0;
       }
@@ -1388,6 +1511,7 @@ function issues() {
   return { unknown, check, counts };
 }
 function renderOutput() {
+  renderCrystalRows();
   const rows = buildColumn();
   const ready = snaps.before && snaps.after && snaps.before.res.slots && snaps.after.res.slots;
   $('#out-body').innerHTML = rows.map(r => `<tr class="${r.zero ? 'zero' : ''} ${r.missing ? 'missing' : ''}"><td>${esc(r.row)}${r.before || r.after ? `<div class="ba num">${esc(r.before)} → ${esc(r.after)}</div>` : ''}</td><td class="val">${r.missing ? 'missing' : esc(r.show)}</td></tr>`).join('');
@@ -1821,6 +1945,7 @@ $$('.cap,.battle').forEach(cap => {
 // ---------- session + output controls ----------
 $('#drop-rate').value = settings.dropRate;
 $('#sheet-col').value = settings.col || '';
+[0, 1, 2].forEach(i => $('#cr-row-' + i).addEventListener('input', e => { settings.crystalRows[i] = digits(e.target.value); saveSettings(); renderOutput(); }));
 $('#sheet-col').addEventListener('input', e => { settings.col = e.target.value.trim().toUpperCase(); saveSettings(); renderOutput(); });
 $('#drop-rate').addEventListener('input', e => { settings.dropRate = e.target.value.trim(); saveSettings(); renderOutput(); });
 $('#session-len').addEventListener('input', () => { sessionManual = true; renderOutput(); });
