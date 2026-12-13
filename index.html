@@ -76,6 +76,8 @@ select{min-height:44px;max-width:100%}
 .crin{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .crin label{display:flex;flex-direction:column;font-size:13px;color:var(--muted);font-weight:700;gap:2px}
 .crin input{width:100%;color:var(--ink)}
+.sechead{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:4px}
+.sechead h2{margin:0}
 .farm{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
 .farm label{font-size:14px;color:var(--muted);font-weight:600}
 .farmrow{display:flex;gap:6px;flex-wrap:wrap}
@@ -230,7 +232,8 @@ textarea{width:100%;min-height:160px;font-size:14px}
       <div style="margin-top:10px"><button id="ignore-all" class="small">Ignore all of these icons</button></div>
     </section>
     <section id="sec-check" class="hidden">
-      <h2>Please check</h2>
+      <div class="sechead"><h2>Please check</h2><button id="confirm-all" class="small primary">Confirm all</button></div>
+      <p class="msg">Fix any card that's wrong first; Confirm all accepts every card as it's shown.</p>
       <div class="cards" id="check-list"></div>
     </section>
     <section id="sec-crystal" class="hidden">
@@ -1751,11 +1754,11 @@ function wirePicker(root) {
   sel.addEventListener('change', () => { inp.classList.toggle('hidden', sel.value !== '__new'); if (sel.value === '__new') inp.focus(); });
 }
 // returns undefined when nothing usable was chosen, null for "ignore", otherwise the name
-function pickerValue(root) {
+function pickerValue(root, quiet) {
   const v = root.querySelector('.np').value;
-  if (!v) { toast('Pick a name, or Ignore.'); return undefined; }
+  if (!v) { if (!quiet) toast('Pick a name, or Ignore.'); return undefined; }
   if (v === '__none') return null;
-  if (v === '__new') { const t = root.querySelector('.np-new').value.trim(); if (!t) { toast('Type a name for the new item.'); return undefined; } return t; }
+  if (v === '__new') { const t = root.querySelector('.np-new').value.trim(); if (!t) { if (!quiet) toast('Type a name for the new item.'); return undefined; } return t; }
   return v;
 }
 const pickerSel = it => it ? (it.name || '__none') : '';
@@ -1794,6 +1797,7 @@ function renderReview() {
   // items to check
   const cl = $('#check-list'); cl.innerHTML = '';
   let nCheck = 0; const seenGuess = new Set();
+  checkApplies = [];
   for (const which of ['before', 'after']) {
     const snap = snaps[which]; if (!snap || !snap.res.slots) continue;
     for (const s of snap.res.slots) {
@@ -1809,8 +1813,9 @@ function renderReview() {
       el.innerHTML = `<div class="th"></div><div class="body"><div class="meta">${which === 'before' ? 'Before' : 'After'}: ${esc(why)}</div>${namePicker(sel)}<input type="text" inputmode="numeric" aria-label="Count" value="${esc(slotCount(snap, s))}"><div class="acts"><button class="small primary">Confirm</button></div></div>`;
       el.querySelector('.th').appendChild(slotThumb(snap, s));
       wirePicker(el);
-      el.querySelector('button').addEventListener('click', () => {
-        const v = pickerValue(el); if (v === undefined) return;
+      // confirm this card with whatever it shows now; returns false if no name is picked
+      const apply = quiet => {
+        const v = pickerValue(el, quiet); if (v === undefined) return false;
         const n = digits(el.querySelector('input[inputmode=numeric]').value);
         if (n !== '' && n !== String(slotCount(snap, s))) { snap.countFix[k] = parseInt(n, 10); learnCountFix(snap, s, n); }
         else if (n !== '' && s.unsure) learnCountFix(snap, s, n);
@@ -1818,12 +1823,15 @@ function renderReview() {
         const cur = s.assign.item;
         if (!cur || (cur.name || null) !== v || matchChk) assignSlots([{ snap, s }], v);
         if (s.assign.how === 'guess' && cur && (cur.name || null) === v) { cur.guess = false; saveLib(); }
-        refresh();
-      });
+        return true;
+      };
+      checkApplies.push(apply);
+      el.querySelector('button').addEventListener('click', () => { if (apply(false)) refresh(); });
       cl.appendChild(el);
     }
   }
   $('#sec-check').classList.toggle('hidden', !nCheck);
+  $('#confirm-all').textContent = nCheck > 1 ? `Confirm all ${nCheck}` : 'Confirm';
   renderCrystals();
   renderNums();
   $('#intro').classList.toggle('hidden', !!(snaps.before && snaps.after));
@@ -2066,6 +2074,13 @@ $('#next-btn').addEventListener('click', async () => {
   setMsg('after', ''); refresh();
   battle = []; saveBattle(); renderBattle();
   toast('After is now the Before for your next run. The Battle Analysis list was cleared.');
+});
+let checkApplies = [];
+$('#confirm-all').addEventListener('click', () => {
+  let done = 0, skipped = 0;
+  for (const apply of checkApplies) { if (apply(true)) done++; else skipped++; }
+  refresh();
+  toast(skipped ? `Confirmed ${done}. ${skipped} still need a name picked.` : `Confirmed ${done}.`);
 });
 $('#ignore-all').addEventListener('click', () => { for (const g of unknownGroups()) assignSlots(g.list, null); refresh(); });
 
