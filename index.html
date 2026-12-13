@@ -72,6 +72,11 @@ select{min-height:44px;max-width:100%}
 .main{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,400px);gap:28px;padding:28px max(4vw,16px);max-width:1320px;margin:0 auto}
 .side{position:sticky;top:12px;align-self:start;display:flex;flex-direction:column;gap:12px}
 .panel{background:var(--panel);border-radius:14px;padding:16px}
+.farm{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
+.farm label{font-size:14px;color:var(--muted);font-weight:600}
+.farmrow{display:flex;gap:6px;flex-wrap:wrap}
+.farmrow select,.farmrow input{flex:1 1 150px}
+.np-new{margin-top:4px;width:100%}
 .session{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .session label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--muted);font-weight:600}
 .session input{color:var(--ink)}
@@ -194,7 +199,7 @@ textarea{width:100%;min-height:160px;font-size:14px}
       <span><i style="border-color:var(--cyan)"></i>Recognised</span>
       <span><i style="border-color:var(--warn)"></i>Please check</span>
       <span><i style="border-color:var(--bad)"></i>Needs a name</span>
-      <span><i style="border-color:#8a96a0"></i>Not tracked</span>
+      <span><i style="border-color:#8a96a0"></i>Not counted in this farm</span>
       <span>Click any slot to fix it.</span>
     </div>
     <div id="intro" class="panel">
@@ -209,9 +214,9 @@ textarea{width:100%;min-height:160px;font-size:14px}
     </div>
     <section id="sec-unknown" class="hidden">
       <h2>Name these items</h2>
-      <p class="msg">Each icon is asked about once. Pick the sheet row it counts toward, or Not tracked.</p>
+      <p class="msg">Each icon is asked about once, for every farm. Pick its name (this farm's rows are listed first), make a new name, or ignore it.</p>
       <div class="cards" id="unknown-list"></div>
-      <div style="margin-top:10px"><button id="ignore-all" class="small">Mark all of these as not tracked</button></div>
+      <div style="margin-top:10px"><button id="ignore-all" class="small">Ignore all of these icons</button></div>
     </section>
     <section id="sec-check" class="hidden">
       <h2>Please check</h2>
@@ -227,26 +232,32 @@ textarea{width:100%;min-height:160px;font-size:14px}
       <div class="nums" id="num-list"><p class="msg">These fill in once a capture is read.</p></div>
     </section>
     <details id="sec-lib">
-      <summary>Item library</summary>
-      <p class="msg">Every icon the tracker knows, and the sheet row it counts toward. Items with the same row are added together.</p>
+      <summary>Item library <span class="msg" id="lib-summary" style="font-family:'Nunito Sans',sans-serif;font-weight:600;font-size:15px"></span></summary>
+      <p class="msg">Every icon the tracker knows, by name. Names are shared by all your farms: an item is counted only when its name is one of the current farm's rows, so you never need to name the same icon twice. Picking a name that already exists merges the two entries.</p>
       <div class="lib" id="lib-list"></div>
     </details>
     <details id="sec-settings">
       <summary>Sheet rows and backup</summary>
-      <h3 style="margin:10px 0 6px">Rows, top to bottom</h3>
+      <h3 style="margin:10px 0 6px">Rows for <span class="farm-name"></span>, top to bottom</h3>
       <p class="msg">One per line, in the same order as column A of your sheet. Drop Rate, Time, the three Quanah crystal rows, Total Quanah Crystal, Mesos, Sol Erda Fragments, Sol Erda, Mobs Killed and EXP Acquired are filled in specially. If you add a row to your sheet, add it here in the same place.</p>
       <textarea id="rows-text" spellcheck="false"></textarea>
-      <div class="capbtns" style="margin-top:8px"><button id="rows-save" class="small primary">Save rows</button><button id="rows-reset" class="small">Reset to my 3-3 Farm rows</button></div>
+      <div class="capbtns" style="margin-top:8px"><button id="rows-save" class="small primary">Save rows</button><button id="rows-reset" class="small">Reset to the starting rows</button></div>
       <h3 style="margin:18px 0 6px">Backup</h3>
       <p class="msg">Your item names and learned digits live in this browser. Copy a backup to keep them safe or move them to another browser.</p>
       <textarea id="backup-text" spellcheck="false" placeholder="Paste a backup here, then press Restore"></textarea>
-      <div class="capbtns" style="margin-top:8px"><button id="backup-copy" class="small">Copy backup</button><button id="backup-restore" class="small">Restore</button><button id="lib-reset" class="small">Reset everything learned</button></div>
+      <div class="capbtns" style="margin-top:8px"><button id="backup-copy" class="small">Copy backup</button><button id="backup-restore" class="small">Restore</button><button id="digits-reset" class="small">Forget learned digits</button><button id="lib-reset" class="small">Reset everything learned</button></div>
     </details>
   </div>
 
   <aside class="side">
     <div class="panel">
       <h2>Session</h2>
+      <div class="farm">
+        <label for="preset">Farm</label>
+        <div class="farmrow"><select id="preset"></select><button id="preset-new" class="small">New</button><button id="preset-rename" class="small">Rename</button><button id="preset-del" class="small">Delete</button></div>
+        <div id="preset-form" class="farmrow hidden"><input id="preset-name" type="text" placeholder="Name for the new farm"><button id="preset-ok" class="small primary">Save</button><button id="preset-cancel" class="small">Cancel</button></div>
+        <p class="msg" style="margin:0">Each farm keeps its own rows, drop rate and sheet column. Item names are shared by every farm.</p>
+      </div>
       <div class="session">
         <label for="drop-rate">Drop rate %<input id="drop-rate" type="text" inputmode="decimal"></label>
         <label for="session-len">Length (h:mm:ss)<input id="session-len" type="text" inputmode="numeric" placeholder="0:46:22"></label>
@@ -530,11 +541,22 @@ textarea{width:100%;min-height:160px;font-size:14px}
     if (va < 1e-3 || vb < 1e-3) return -1;
     return (sab - sa * sb / n) / Math.sqrt(va * vb);
   }
+  // share of the example's black outline that is also dark in the candidate: real digits always have it,
+  // sparkles and glints on icons (light shapes) do not
+  function outlineFrac(G, x, y, t) {
+    let n = 0, hit = 0;
+    for (let yy = 0; yy < t.h; yy++) for (let xx = 0; xx < t.w; xx++) {
+      const i = yy * t.w + xx; if (!t.m[i] || t.g[i] > 60) continue;
+      const X = x + xx, Y = y + yy; if (X < 0 || Y < 0 || X >= G.w || Y >= G.h) continue;
+      n++; if (G.g[Y * G.w + X] < 110) hit++;
+    }
+    return n ? hit / n : 0;
+  }
   function readCount(G, sx, sy, font, opts) {
     opts = opts || {};
     const by = sy + INV.CY - 2, bx = sx - 4, bandH = INV.CH + 4, bandW = INV.SLOT + 8;
     const band = { w: bandW, h: bandH, m: darkMap(G.raw || G, bx, by, bandW, bandH) };
-    let x = sx + INV.CX, out = '', minS = 1, stopScore = -1, stopDigit = null;
+    let x = sx + INV.CX, out = '', minS = 1, stopScore = -1, stopDigit = null, stopOutline = 0;
     const y = sy + INV.CY, cells = [];
     for (let k = 0; k < 6; k++) {
       let best = { s: -2 };
@@ -551,18 +573,44 @@ textarea{width:100%;min-height:160px;font-size:14px}
         const mc = c => c.t.m.reduce((a, b) => a + b, 0);
         for (const c of Object.values(perDigit)) if (c.s >= best.s - 0.03 && mc(c) > mc(best)) best = c;
       }
-      // a lone "1" is a thin vertical stroke that icon art can imitate, so it never gets the lowered bar
-      const need = best.t && best.t.d === '1' ? Math.max(0.72, opts.minScore || 0.75) : (opts.minScore || 0.75);
-      if (best.s < need) { stopScore = best.s; stopDigit = best.t && best.t.d; break; }
+      const need = opts.minScore || 0.75;
+      const of = best.t ? outlineFrac(G, x + best.dx, y + best.dy, best.t) : 0;
+      if (opts.debug) opts.debug.push({ k, d: best.t && best.t.d, s: best.s, of });
+      // a glyph needs a good match AND the black outline every real digit has (sparkles are light, not outlined)
+      if (best.s < need || of < (opts.minOutline == null ? 0.8 : opts.minOutline)) { stopScore = best.s; stopDigit = best.t && best.t.d; stopOutline = of; break; }
       out += best.t.d; minS = Math.min(minS, best.s);
       cells.push({ x: x + best.dx, y: y + best.dy, d: best.t.d, s: best.s, adv: best.t.adv });
       x = x + best.dx + best.t.adv;
     }
-    return { text: out, conf: out ? minS : 0, cells, stopScore, stopDigit };
+    return { text: out, conf: out ? minS : 0, cells, stopScore, stopDigit, stopOutline };
+  }
+
+  // Does a learned example really look like its digit? Compared with the built-in examples of the same digit.
+  // Guards against a correction that cut a "digit" out of icon art, which would then match that icon forever.
+  function exampleScoreVs(e, t) {
+    let best = -1;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      let n = 0, sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0;
+      for (let y = 0; y < t.h; y++) for (let x = 0; x < t.w; x++) {
+        const i = y * t.w + x; if (!t.m[i]) continue;
+        const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= e.w || Y >= e.h) continue;
+        const a = e.g[Y * e.w + X], b = t.g[i];
+        n++; sa += a; sb += b; saa += a * a; sbb += b * b; sab += a * b;
+      }
+      if (n < 0.7 * t.m.reduce((p, q) => p + q, 0)) continue;
+      const va = saa - sa * sa / n, vb = sbb - sb * sb / n; if (va < 1 || vb < 1) continue;
+      const c = (sab - sa * sb / n) / Math.sqrt(va * vb); if (c > best) best = c;
+    }
+    return best;
+  }
+  function exampleValid(e, seedFont) {
+    let best = -1;
+    for (const t of seedFont) if (t.d === e.d) { const c = exampleScoreVs(e, t); if (c > best) best = c; if (best >= 0.8) return true; }
+    return best >= 0.8;
   }
 
   // Learn glyph examples for a slot whose correct count is known (user correction or seed).
-  function learnCount(G, sx, sy, text, font) {
+  function learnCount(G, sx, sy, text, font, opts) {
     const advOf = d => d === '1' ? 10 : 15;
     let x = sx + INV.CX; const y = sy + INV.CY; const added = [];
     const none = { w: 1, h: 1, m: [0] };
@@ -574,7 +622,10 @@ textarea{width:100%;min-height:160px;font-size:14px}
         if (s > best.s) best = { s, dx, dy };
       }
       const gx = x + best.dx, gy = y + best.dy;
-      if (best.s < 0.97) added.push({ d, adv: advOf(d), ...glyphExample(G, gx, gy, advOf(d), INV.CH) });
+      if (best.s < 0.97) {
+        const ex = { d, adv: advOf(d), ...glyphExample(G, gx, gy, advOf(d), INV.CH) };
+        if (!opts || !opts.seed || exampleValid(ex, opts.seed)) added.push(ex);
+      }
       x = gx + advOf(d);
     }
     return added;
@@ -914,7 +965,7 @@ textarea{width:100%;min-height:160px;font-size:14px}
     return res;
   }
 
-  const api = { normalize, detectScale, resampleRGBA, resizeGray, locateSol, readSol, readBattle, slashCands, BAT, BAT_SPEC, learnCount, setUnion: v => { UNION = v; }, blur3, glyphExample, exampleScore, darkMap, slotBg, INV, SOL, FP, toGray, down, crop, cropRGBA, nccVec, matchTemplate, findAnchor, fingerprint, fpScore, slotIsEmpty, readCount, readSegmented, learnSegmented, segment, glyphVec, analyze, MESO_SPEC, SOLTXT_SPEC };
+  const api = { exampleValid, outlineFrac, normalize, detectScale, resampleRGBA, resizeGray, locateSol, readSol, readBattle, slashCands, BAT, BAT_SPEC, learnCount, setUnion: v => { UNION = v; }, blur3, glyphExample, exampleScore, darkMap, slotBg, INV, SOL, FP, toGray, down, crop, cropRGBA, nccVec, matchTemplate, findAnchor, fingerprint, fpScore, slotIsEmpty, readCount, readSegmented, learnSegmented, segment, glyphVec, analyze, MESO_SPEC, SOLTXT_SPEC };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.QEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
@@ -958,20 +1009,51 @@ const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
 };
-const seedLib = () => migrateLib({ v: 1, items: QSEED.items.map(it => ({ id: it.id, row: it.row, refs: it.refs.map(r => ({ ...r })), thumb: it.thumb, guess: !!it.guess })), learned: { count: [], meso: [], sol: [], solcnt: [], bat: [] } });
+const seedLib = () => migrateLib({ v: 1, items: QSEED.items.map(it => ({ id: it.id, name: it.row, refs: it.refs.map(r => ({ ...r })), thumb: it.thumb, guess: !!it.guess })), learned: { count: [], meso: [], sol: [], solcnt: [], bat: [] } });
 let settings = Object.assign({ rows: DEFAULT_ROWS.slice(), dropRate: '374', formulas: true, col: 'E', firstRow: 2 }, LS.get('qdt-settings', {}));
-// upgrade older saved row lists: add the total row under Giant Quanah Crystal Mass
-for (const r of Object.keys(BATTLE_ROWS)) if (!settings.rows.includes(r)) settings.rows.push(r);
-if (!settings.rows.includes(TOTAL_ROW)) { const gi = settings.rows.indexOf('Giant Quanah Crystal Mass'); if (gi >= 0) settings.rows.splice(gi + 1, 0, TOTAL_ROW); }
+// presets: each farm keeps its own rows, drop rate and sheet column
+const PRESET_FIELDS = ['rows', 'dropRate', 'col', 'firstRow'];
+const presetOf = src => ({ rows: src.rows.slice(), dropRate: src.dropRate, col: src.col, firstRow: src.firstRow || 2 });
+if (!settings.presets || !Object.keys(settings.presets).length) { settings.presets = { '3-3 Farm': presetOf(settings) }; settings.active = '3-3 Farm'; }
+if (!settings.presets[settings.active]) settings.active = Object.keys(settings.presets)[0];
+for (const pr of Object.values(settings.presets)) {
+  // upgrade older saved row lists (only the original layout had the crystal rows)
+  if (pr.rows.includes('Giant Quanah Crystal Mass') && !pr.rows.includes(TOTAL_ROW)) pr.rows.splice(pr.rows.indexOf('Giant Quanah Crystal Mass') + 1, 0, TOTAL_ROW);
+}
+function loadPreset(name) {
+  settings.active = name;
+  const pr = settings.presets[name];
+  for (const f of PRESET_FIELDS) settings[f] = Array.isArray(pr[f]) ? pr[f].slice() : pr[f];
+  if (!settings.firstRow) settings.firstRow = 2;
+}
+loadPreset(settings.active);
 let lib = LS.get('qdt-lib', null) || seedLib();
 const BOOT_STATE = LS.get('qdt-snapstate', {});
+// one library entry per name; ignored icons (name null) stay separate
+function mergeByName(l) {
+  const byName = new Map(), keep = [];
+  for (const it of l.items) {
+    if (!it.name) { keep.push(it); continue; }
+    const m = byName.get(it.name);
+    if (!m) { byName.set(it.name, it); keep.push(it); continue; }
+    m.refs = m.refs.concat(it.refs); if (m.refs.length > 24) m.refs.splice(2, m.refs.length - 24);
+    m.guess = m.guess && it.guess;
+  }
+  l.items = keep;
+  return l;
+}
 function migrateLib(l) {
   l.learned = Object.assign({ count: [], meso: [], sol: [], solcnt: [], bat: [] }, l.learned || {});
-  for (const it of l.items) if (CRYSTAL_ROWS.has(it.row)) { it.row = CRYSTAL_ITEM; it.guess = false; }
+  for (const it of l.items) {
+    if ('row' in it) { it.name = it.row; delete it.row; }       // older libraries stored the sheet row as the name
+    if (CRYSTAL_ROWS.has(it.name)) { it.name = CRYSTAL_ITEM; it.guess = false; }
+    if (it.name === undefined) it.name = null;
+  }
+  mergeByName(l);
   return l;
 }
 lib = migrateLib(lib);
-const saveSettings = () => LS.set('qdt-settings', settings);
+const saveSettings = () => { settings.presets[settings.active] = presetOf(settings); LS.set('qdt-settings', settings); };
 const saveLib = () => { if (!LS.set('qdt-lib', lib)) toast('Could not save to this browser. Copy a backup from Sheet rows and backup.'); };
 
 const refCache = new WeakMap();
@@ -993,8 +1075,9 @@ let sessionManual = false;
 let pasteTarget = null;
 const key = s => s.c + ',' + s.r;
 const itemById = id => lib.items.find(i => i.id === id);
-const itemLabel = it => it ? (it.row === CRYSTAL_ITEM ? 'Quanah crystal (typed in)' : (it.row || 'Not tracked')) : 'Unknown';
-const counted = it => it && it.row && it.row !== CRYSTAL_ITEM;
+const itemLabel = it => it ? (it.name === CRYSTAL_ITEM ? 'Quanah crystal (typed in)' : (it.name || 'Ignored')) : 'Unknown';
+const inFarm = name => !!name && name !== CRYSTAL_ITEM && settings.rows.includes(name);
+const counted = it => !!it && inFarm(it.name);
 
 let dbp = null;
 function db() {
@@ -1186,8 +1269,9 @@ function identify(snap) {
     const top = scored[0];
     if (!top || top.s < 0.9) { s.assign = { item: null, status: 'unknown', score: top ? top.s : 0 }; continue; }
     const near = scored.filter(x => x.s >= top.s - 0.02);
-    let pick = top, how = 'icon', status = top.s >= 0.95 ? 'ok' : 'check';
-    if (near.length > 1 && !near.every(x => x.it.row === top.it.row && x.it.row)) {
+    // lookalike items (e.g. Arcane Armor vs Weapon Box) score ~0.95, the same item ~0.98+: only accept close matches silently
+    let pick = top, how = 'icon', status = top.s >= 0.975 || (top.atPos && top.s >= 0.95) ? 'ok' : 'check';
+    if (near.length > 1 && !near.every(x => x.it.name === top.it.name && x.it.name)) {
       const pos = near.filter(x => x.atPos);
       if (pos.length === 1) { pick = pos[0]; how = 'position'; }
       else { status = 'check'; how = 'lookalike'; }
@@ -1205,7 +1289,7 @@ function crystalVal(snap, row) {
 function totals(snap) {
   const t = {};
   if (!snap || !snap.res.slots) return t;
-  for (const s of snap.res.slots) if (s.assign && counted(s.assign.item)) t[s.assign.item.row] = (t[s.assign.item.row] || 0) + slotCount(snap, s);
+  for (const s of snap.res.slots) if (s.assign && counted(s.assign.item)) t[s.assign.item.name] = (t[s.assign.item.name] || 0) + slotCount(snap, s);
   return t;
 }
 const digits = t => (t == null ? '' : String(t)).replace(/[^0-9]/g, '');
@@ -1335,7 +1419,8 @@ function slotStatus(snap, s) {
   if (s.assign.status === 'unknown') return 'unknown';
   if (s.assign.status === 'check') return 'check';
   if (s.unsure && !snap.confirmed['n' + key(s)] && counted(s.assign.item)) return 'check';
-  return s.assign.item && !s.assign.item.row ? 'untracked' : 'ok';
+  if (s.assign.item && s.assign.item.name === CRYSTAL_ITEM) return 'ok';
+  return counted(s.assign.item) ? 'ok' : 'untracked';
 }
 function drawShot(which) {
   const snap = snaps[which], shot = $('#shot-' + which);
@@ -1366,7 +1451,8 @@ function drawShot(which) {
   cv.addEventListener('mousemove', e => {
     const s = slotAt(snap, cv, e); const tip = $('#tip');
     if (!s || s.empty) { tip.style.display = 'none'; return; }
-    tip.textContent = `${itemLabel(s.assign && s.assign.item)} × ${slotCount(snap, s).toLocaleString()}`;
+    const it = s.assign && s.assign.item;
+    tip.textContent = `${itemLabel(it)} × ${slotCount(snap, s).toLocaleString()}${it && it.name && it.name !== CRYSTAL_ITEM && !inFarm(it.name) ? ' (not a row in this farm)' : ''}`;
     tip.style.display = 'block'; tip.style.left = (e.clientX + 14) + 'px'; tip.style.top = (e.clientY + 14) + 'px';
   });
   cv.addEventListener('mouseleave', () => { $('#tip').style.display = 'none'; });
@@ -1403,20 +1489,20 @@ function addRef(item, fp, pos) {
   item.refs.push({ v: b64e(fp.v), m: b64e(fp.m), pos });
   if (item.refs.length > 16) item.refs.splice(1, 1);
 }
-function itemForRow(row, current) {
-  if (row) return lib.items.find(i => i.row === row) || null;
-  return current && !current.row ? current : null;
+function itemForName(name, current) {
+  if (name) return lib.items.find(i => i.name === name) || null;
+  return current && !current.name ? current : null;
 }
-function assignSlots(list, row) { // list: [{snap, s}]
-  let item = itemForRow(row, list[0].s.assign && list[0].s.assign.item);
-  if (!item) { item = { id: 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), row: row || null, refs: [], thumb: thumbURL(list[0].snap, list[0].s) }; lib.items.push(item); }
+function assignSlots(list, name) { // list: [{snap, s}]; name null = ignore this icon everywhere
+  let item = itemForName(name, list[0].s.assign && list[0].s.assign.item);
+  if (!item) { item = { id: 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: name || null, refs: [], thumb: thumbURL(list[0].snap, list[0].s) }; lib.items.push(item); }
   item.guess = false;
   for (const { snap, s } of list) { addRef(item, s.fp, key(s)); snap.manual[key(s)] = item.id; snap.confirmed[key(s)] = true; }
   saveLib();
 }
 function learnCountFix(snap, s, text) {
   try {
-    const added = E.learnCount(snap.res.G, s.x, s.y, text, fonts().count);
+    const added = E.learnCount(snap.res.G, s.x, s.y, text, fonts().count, { seed: SEED_FONTS.count });
     for (const t of added) lib.learned.count.push({ d: t.d, adv: t.adv, w: t.w, h: t.h, g: b64e(Uint8Array.from(t.g)), m: b64e(Uint8Array.from(t.m)) });
     if (lib.learned.count.length > 400) lib.learned.count.splice(0, lib.learned.count.length - 400);
     saveLib();
@@ -1437,17 +1523,37 @@ function learnFromRun() {
 }
 
 // ---------- review UI ----------
-function rowOptions(selected, withIgnore) {
+// Item names live in the library; each farm's row list decides which names are counted.
+function namePicker(selected) {
   const rows = settings.rows.filter(r => !SPECIAL.has(r));
-  return `<option value="">Choose a row…</option><option value="${CRYSTAL_ITEM}"${selected === CRYSTAL_ITEM ? ' selected' : ''}>Quanah crystal (typed in)</option>` + rows.map(r => `<option value="${esc(r)}"${r === selected ? ' selected' : ''}>${esc(r)}</option>`).join('') + (withIgnore ? `<option value="__none"${selected === '__none' ? ' selected' : ''}>Not tracked</option>` : '');
+  const others = [...new Set(lib.items.map(i => i.name).filter(n => n && n !== CRYSTAL_ITEM && !rows.includes(n)))].sort((a, b) => a.localeCompare(b));
+  const opt = (v, label) => `<option value="${esc(v)}"${v === selected ? ' selected' : ''}>${esc(label)}</option>`;
+  return `<select class="np" aria-label="Item name">${opt('', 'Choose a name…')}<optgroup label="Rows in this farm">${rows.map(r => opt(r, r)).join('')}</optgroup>` +
+    (others.length ? `<optgroup label="Other items you've named">${others.map(r => opt(r, r)).join('')}</optgroup>` : '') +
+    `<optgroup label="Other">${opt(CRYSTAL_ITEM, 'Quanah crystal (typed in)')}${opt('__none', 'Ignore this icon everywhere')}${opt('__new', 'New name…')}</optgroup></select>` +
+    `<input type="text" class="np-new hidden" placeholder="Item name, e.g. Arcane Armor Box" aria-label="New item name">`;
 }
+function wirePicker(root) {
+  const sel = root.querySelector('.np'), inp = root.querySelector('.np-new');
+  sel.addEventListener('change', () => { inp.classList.toggle('hidden', sel.value !== '__new'); if (sel.value === '__new') inp.focus(); });
+}
+// returns undefined when nothing usable was chosen, null for "ignore", otherwise the name
+function pickerValue(root) {
+  const v = root.querySelector('.np').value;
+  if (!v) { toast('Pick a name, or Ignore.'); return undefined; }
+  if (v === '__none') return null;
+  if (v === '__new') { const t = root.querySelector('.np-new').value.trim(); if (!t) { toast('Type a name for the new item.'); return undefined; } return t; }
+  return v;
+}
+const pickerSel = it => it ? (it.name || '__none') : '';
 function unknownGroups() {
   const groups = [];
   for (const which of ['before', 'after']) {
     const snap = snaps[which]; if (!snap || !snap.res.slots) continue;
     for (const s of snap.res.slots) {
       if (!s.assign || s.assign.status !== 'unknown') continue;
-      let g = groups.find(g => g.list.some(x => E.fpScore(x.s.fp, s.fp) >= 0.94));
+      // same capture: only identical icons group (lookalikes score up to ~0.98); across captures allow blur at the same slot
+      let g = groups.find(g => g.list.some(x => { const sc = E.fpScore(x.s.fp, s.fp); return sc >= 0.99 || (x.which !== which && x.s.c === s.c && x.s.r === s.r && sc >= 0.93); }));
       if (!g) { g = { list: [] }; groups.push(g); }
       g.list.push({ snap, s, which });
     }
@@ -1463,11 +1569,12 @@ function renderReview() {
     const el = document.createElement('div'); el.className = 'item unk';
     const per = w => g.list.filter(x => x.which === w).map(x => slotCount(x.snap, x.s).toLocaleString()).join(' + ');
     const b = per('before'), a = per('after');
-    el.innerHTML = `<div class="th"></div><div class="body"><div class="meta">${b ? 'Before ×' + esc(b) : 'Not in Before'} · ${a ? 'After ×' + esc(a) : 'Not in After'}</div><select id="unk-${i}" aria-label="Sheet row for this item">${rowOptions('', true)}</select><div class="acts"><button class="small primary">Save</button></div></div>`;
+    el.innerHTML = `<div class="th"></div><div class="body"><div class="meta">${b ? 'Before ×' + esc(b) : 'Not in Before'} · ${a ? 'After ×' + esc(a) : 'Not in After'}</div>${namePicker('')}<div class="acts"><button class="small primary">Save</button></div></div>`;
     el.querySelector('.th').appendChild(slotThumb(g.list[0].snap, g.list[0].s));
+    wirePicker(el);
     el.querySelector('button').addEventListener('click', () => {
-      const v = el.querySelector('select').value; if (!v) { toast('Pick a row, or Not tracked.'); return; }
-      assignSlots(g.list, v === '__none' ? null : v); refresh();
+      const v = pickerValue(el); if (v === undefined) return;
+      assignSlots(g.list, v); refresh();
     });
     ul.appendChild(el);
   });
@@ -1485,19 +1592,19 @@ function renderReview() {
       nCheck++;
       const why = matchChk ? (s.assign.how === 'guess' ? 'I guessed this name from your sheet. Is it right?' : s.assign.how === 'lookalike' ? 'This looks like more than one item. Which is it?' : 'Not a perfect icon match. Is this right?') : 'Is this count right?';
       const el = document.createElement('div'); el.className = 'item chk';
-      const sel = s.assign.item ? (s.assign.item.row || '__none') : '';
-      el.innerHTML = `<div class="th"></div><div class="body"><div class="meta">${which === 'before' ? 'Before' : 'After'}: ${esc(why)}</div><select aria-label="Item">${rowOptions(sel, true)}</select><input type="text" inputmode="numeric" aria-label="Count" value="${esc(slotCount(snap, s))}"><div class="acts"><button class="small primary">Confirm</button></div></div>`;
+      const sel = pickerSel(s.assign.item);
+      el.innerHTML = `<div class="th"></div><div class="body"><div class="meta">${which === 'before' ? 'Before' : 'After'}: ${esc(why)}</div>${namePicker(sel)}<input type="text" inputmode="numeric" aria-label="Count" value="${esc(slotCount(snap, s))}"><div class="acts"><button class="small primary">Confirm</button></div></div>`;
       el.querySelector('.th').appendChild(slotThumb(snap, s));
+      wirePicker(el);
       el.querySelector('button').addEventListener('click', () => {
-        const v = el.querySelector('select').value; if (!v) { toast('Pick a row, or Not tracked.'); return; }
-        const n = digits(el.querySelector('input').value);
+        const v = pickerValue(el); if (v === undefined) return;
+        const n = digits(el.querySelector('input[inputmode=numeric]').value);
         if (n !== '' && n !== String(slotCount(snap, s))) { snap.countFix[k] = parseInt(n, 10); learnCountFix(snap, s, n); }
         else if (n !== '' && s.unsure) learnCountFix(snap, s, n);
         snap.confirmed['n' + k] = true;
-        const row = v === '__none' ? null : v;
         const cur = s.assign.item;
-        if (!cur || (cur.row || null) !== row || matchChk) assignSlots([{ snap, s }], row);
-        if (s.assign.how === 'guess' && cur && (cur.row || null) === row) { cur.guess = false; saveLib(); }
+        if (!cur || (cur.name || null) !== v || matchChk) assignSlots([{ snap, s }], v);
+        if (s.assign.how === 'guess' && cur && (cur.name || null) === v) { cur.guess = false; saveLib(); }
         refresh();
       });
       cl.appendChild(el);
@@ -1515,7 +1622,7 @@ function renderCrystals() {
   if (!have.length) return;
   for (const which of have) {
     const snap = snaps[which];
-    const stacks = snap.res.slots.filter(s => s.assign && s.assign.item && s.assign.item.row === CRYSTAL_ITEM);
+    const stacks = snap.res.slots.filter(s => s.assign && s.assign.item && s.assign.item.name === CRYSTAL_ITEM);
     const el = document.createElement('div'); el.className = 'numcard crystal';
     el.innerHTML = `<div class="msg"><b>${which === 'before' ? 'Before' : 'After'}</b> · crystal stacks in this capture${stacks.length ? '' : ': none found'}</div><div class="stacks"></div>` +
       CRYSTALS.map(([r]) => `<label class="cin" for="cr-${which}-${r.replace(/\W+/g, '')}"><span>${esc(r)}</span><input type="text" inputmode="numeric" id="cr-${which}-${r.replace(/\W+/g, '')}" data-row="${esc(r)}" value="${esc(snap.crystals[r] || '')}" placeholder="0"></label>`).join('');
@@ -1573,35 +1680,77 @@ function renderNums() {
 }
 function openEditor(which, s) {
   const snap = snaps[which], box = $('#edit-' + which), k = key(s);
-  const sel = s.assign && s.assign.item ? (s.assign.item.row || '__none') : '';
-  box.innerHTML = `<div class="editor"><div class="th"></div><div><div class="msg" style="margin-bottom:6px">Slot ${s.c + 1}, row ${s.r + 1}: ${esc(itemLabel(s.assign && s.assign.item))}</div><div class="f"><select aria-label="Item">${rowOptions(sel, true)}</select><input type="text" inputmode="numeric" aria-label="Count" value="${esc(slotCount(snap, s))}"><button class="small primary">Save</button><button class="small">Close</button></div></div></div>`;
+  const sel = pickerSel(s.assign && s.assign.item);
+  box.innerHTML = `<div class="editor"><div class="th"></div><div><div class="msg" style="margin-bottom:6px">Slot ${s.c + 1}, row ${s.r + 1}: ${esc(itemLabel(s.assign && s.assign.item))}</div><div class="f">${namePicker(sel)}<input type="text" inputmode="numeric" aria-label="Count" value="${esc(slotCount(snap, s))}"><button class="small primary">Save</button><button class="small">Close</button></div></div></div>`;
   box.querySelector('.th').appendChild(slotThumb(snap, s, 64));
+  wirePicker(box);
   const [save, close] = box.querySelectorAll('button');
   close.addEventListener('click', () => { box.innerHTML = ''; });
   save.addEventListener('click', () => {
-    const v = box.querySelector('select').value; if (!v) { toast('Pick a row, or Not tracked.'); return; }
-    const n = digits(box.querySelector('input').value);
+    const v = pickerValue(box); if (v === undefined) return;
+    const n = digits(box.querySelector('input[inputmode=numeric]').value);
     if (n !== '' && n !== String(slotCount(snap, s))) { snap.countFix[k] = parseInt(n, 10); learnCountFix(snap, s, n); }
     snap.confirmed['n' + k] = true;
-    assignSlots([{ snap, s }], v === '__none' ? null : v);
+    assignSlots([{ snap, s }], v);
     box.innerHTML = ''; refresh();
   });
 }
 function renderLibrary() {
   const ll = $('#lib-list'); ll.innerHTML = '';
-  const order = r => { const i = settings.rows.indexOf(r); return i < 0 ? 999 : i; };
-  const items = lib.items.slice().sort((a, b) => order(a.row) - order(b.row));
+  const rowsIdx = r => { const i = settings.rows.indexOf(r); return i < 0 ? 999 : i; };
+  const grp = it => !it.name ? 3 : it.name === CRYSTAL_ITEM ? 1 : inFarm(it.name) ? 0 : 2;
+  const items = lib.items.slice().sort((a, b) => grp(a) - grp(b) || rowsIdx(a.name) - rowsIdx(b.name) || String(a.name || '').localeCompare(String(b.name || '')));
+  const ignored = items.filter(i => !i.name).length;
+  $('#lib-summary').textContent = `${items.length - ignored} named, ${ignored} ignored`;
   for (const it of items) {
     const el = document.createElement('div'); el.className = 'libitem';
-    el.innerHTML = `<img alt="" src="${esc(it.thumb || '')}"><div><select aria-label="Row">${rowOptions(it.row || '__none', true)}</select><div class="n">${it.refs.length} saved look${it.refs.length === 1 ? '' : 's'}${it.guess ? ' · guessed name' : ''}</div></div><button class="small">Delete</button>`;
-    el.querySelector('select').addEventListener('change', e => { const v = e.target.value; if (!v) return; it.row = v === '__none' ? null : v; it.guess = false; saveLib(); refresh(); });
-    const del = el.querySelector('button');
+    const where = !it.name ? 'ignored everywhere' : it.name === CRYSTAL_ITEM ? 'typed in by hand' : inFarm(it.name) ? 'counted in this farm' : 'not a row in this farm';
+    el.innerHTML = `<img alt="" src="${esc(it.thumb || '')}"><div>${namePicker(pickerSel(it))}<div class="n">${it.refs.length} saved look${it.refs.length === 1 ? '' : 's'} · ${where}${it.guess ? ' · guessed name' : ''}</div></div><button class="small">Delete</button>`;
+    wirePicker(el);
+    const apply = () => {
+      const v = pickerValue(el); if (v === undefined) return;
+      it.name = v; it.guess = false;
+      const before = lib.items.length; mergeByName(lib);
+      saveLib(); refresh();
+      if (lib.items.length < before) toast(`Merged into the existing "${v}" entry.`);
+    };
+    el.querySelector('.np').addEventListener('change', e => { if (e.target.value && e.target.value !== '__new') apply(); });
+    el.querySelector('.np-new').addEventListener('change', apply);
+    const del = el.querySelector('button.small');
     del.addEventListener('click', () => {
       if (del.dataset.sure) { lib.items = lib.items.filter(x => x !== it); saveLib(); refresh(); }
       else { del.dataset.sure = '1'; del.textContent = 'Sure?'; setTimeout(() => { delete del.dataset.sure; del.textContent = 'Delete'; }, 3000); }
     });
     ll.appendChild(el);
   }
+}
+// Learned digit shapes that don't look like their digit (cut from icon art) cause phantom digits: drop them.
+function pruneLearnedDigits() {
+  const before = lib.learned.count.length;
+  lib.learned.count = lib.learned.count.filter(t => E.exampleValid(decCount(t), SEED_FONTS.count));
+  const n = before - lib.learned.count.length;
+  if (n) saveLib();
+  return n;
+}
+// Old "Not tracked" entries were nameless copies of icons that are named elsewhere; fold them in.
+function foldDuplicates() {
+  let folded = 0;
+  const best = (it, pool) => {
+    let b = { s: 0, m: null };
+    for (const o of pool) { if (o === it) continue; for (const r1 of it.refs) for (const r2 of o.refs) { const sc = E.fpScore(decRef(r1), decRef(r2)); if (sc > b.s) b = { s: sc, m: o }; } }
+    return b;
+  };
+  for (const it of lib.items.filter(i => !i.name)) {
+    const named = lib.items.filter(i => i.name && i.name !== CRYSTAL_ITEM);
+    let b = best(it, named);
+    if (b.s < 0.985) b = best(it, lib.items.filter(i => !i.name && i !== it));
+    if (b.s >= 0.985 && b.m) {
+      b.m.refs = b.m.refs.concat(it.refs); if (b.m.refs.length > 24) b.m.refs.splice(2, b.m.refs.length - 24);
+      lib.items = lib.items.filter(x => x !== it); folded++;
+    }
+  }
+  if (folded) saveLib();
+  return folded;
 }
 function refresh() {
   const st = {}; for (const w of ['before', 'after']) { const sn = snaps[w]; if (sn) st[w] = { manual: sn.manual, countFix: sn.countFix, numFix: sn.numFix, confirmed: sn.confirmed, crystals: sn.crystals }; }
@@ -1700,6 +1849,47 @@ $('#next-btn').addEventListener('click', () => {
 $('#ignore-all').addEventListener('click', () => { for (const g of unknownGroups()) assignSlots(g.list, null); refresh(); });
 
 // ---------- settings + backup ----------
+async function reread() {
+  for (const w of ['before', 'after']) {
+    const sn = snaps[w]; if (!sn) continue;
+    await nextFrame();
+    sn.res = E.analyze(sn.img, T, { fonts: fonts() }, { hint: settings.solPos });
+  }
+  refresh();
+}
+function renderPresets() {
+  const sel = $('#preset');
+  sel.innerHTML = Object.keys(settings.presets).map(n => `<option value="${esc(n)}"${n === settings.active ? ' selected' : ''}>${esc(n)}</option>`).join('');
+  $('#preset-del').disabled = Object.keys(settings.presets).length < 2;
+  $$('.farm-name').forEach(e => { e.textContent = settings.active; });
+}
+function syncInputs() {
+  $('#rows-text').value = settings.rows.join('\n'); $('#drop-rate').value = settings.dropRate || ''; $('#sheet-col').value = settings.col || '';
+}
+let presetMode = null;
+$('#preset').addEventListener('change', e => { saveSettings(); loadPreset(e.target.value); saveSettings(); syncInputs(); renderPresets(); refresh(); toast(`Switched to ${settings.active}.`); });
+const openPresetForm = (mode) => { presetMode = mode; $('#preset-form').classList.remove('hidden'); const i = $('#preset-name'); i.value = mode === 'rename' ? settings.active : ''; i.placeholder = mode === 'rename' ? 'New name for this farm' : 'Name for the new farm'; i.focus(); };
+$('#preset-new').addEventListener('click', () => openPresetForm('new'));
+$('#preset-rename').addEventListener('click', () => openPresetForm('rename'));
+$('#preset-cancel').addEventListener('click', () => { $('#preset-form').classList.add('hidden'); });
+$('#preset-ok').addEventListener('click', () => {
+  const n = $('#preset-name').value.trim();
+  if (!n) { toast('Type a name.'); return; }
+  if (settings.presets[n] && !(presetMode === 'rename' && n === settings.active)) { toast('A farm with that name already exists.'); return; }
+  saveSettings();
+  if (presetMode === 'new') { settings.presets[n] = presetOf(settings); loadPreset(n); toast(`Made ${n} as a copy of the current farm. Edit its rows under Sheet rows.`); }
+  else { const pr = settings.presets[settings.active]; delete settings.presets[settings.active]; settings.presets[n] = pr; settings.active = n; }
+  saveSettings(); $('#preset-form').classList.add('hidden'); syncInputs(); renderPresets(); refresh();
+});
+$('#preset-name').addEventListener('keydown', e => { if (e.key === 'Enter') $('#preset-ok').click(); });
+$('#preset-del').addEventListener('click', e => {
+  const b = e.currentTarget;
+  if (Object.keys(settings.presets).length < 2) return;
+  if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Sure?'; setTimeout(() => { delete b.dataset.sure; b.textContent = 'Delete'; }, 3000); return; }
+  delete b.dataset.sure; b.textContent = 'Delete';
+  const gone = settings.active; delete settings.presets[gone];
+  loadPreset(Object.keys(settings.presets)[0]); saveSettings(); syncInputs(); renderPresets(); refresh(); toast(`Deleted ${gone}.`);
+});
 $('#rows-text').value = settings.rows.join('\n');
 $('#rows-save').addEventListener('click', () => {
   const rows = $('#rows-text').value.split('\n').map(s => s.trim()).filter(Boolean);
@@ -1716,12 +1906,20 @@ $('#backup-restore').addEventListener('click', () => {
   try {
     const d = JSON.parse($('#backup-text').value);
     if (!d.lib || !Array.isArray(d.lib.items)) throw new Error('bad');
-    lib = migrateLib(d.lib); lib.learned = Object.assign({ count: [], meso: [], sol: [], solcnt: [] }, lib.learned || {});
-    if (d.settings) settings = Object.assign(settings, d.settings);
+    lib = migrateLib(d.lib); foldDuplicates(); lib.learned = Object.assign({ count: [], meso: [], sol: [], solcnt: [] }, lib.learned || {});
+    if (d.settings) { settings = Object.assign(settings, d.settings); if (!settings.presets) settings.presets = { [settings.active || '3-3 Farm']: presetOf(settings) }; loadPreset(settings.active && settings.presets[settings.active] ? settings.active : Object.keys(settings.presets)[0]); renderPresets(); }
     saveLib(); saveSettings();
     $('#rows-text').value = settings.rows.join('\n'); $('#drop-rate').value = settings.dropRate; $('#use-formulas').checked = !!settings.formulas;
     refresh(); toast('Backup restored.');
   } catch (e) { toast("That doesn't look like a tracker backup."); }
+});
+$('#digits-reset').addEventListener('click', e => {
+  const b = e.currentTarget;
+  if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Press again to forget'; setTimeout(() => { delete b.dataset.sure; b.textContent = 'Forget learned digits'; }, 3000); return; }
+  delete b.dataset.sure; b.textContent = 'Forget learned digits';
+  const n = lib.learned.count.length; lib.learned.count = []; saveLib();
+  toast(`Forgot ${n} learned slot digit${n === 1 ? '' : 's'}. Re-reading your captures…`);
+  reread();
 });
 $('#lib-reset').addEventListener('click', e => {
   const b = e.currentTarget;
@@ -1738,6 +1936,12 @@ let toastTimer = null;
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), 4200); }
 
 // ---------- boot ----------
+renderPresets();
+{
+  const n = foldDuplicates(), d = pruneLearnedDigits();
+  const msg = [n ? `merged ${n} duplicate library entr${n === 1 ? 'y' : 'ies'}` : '', d ? `removed ${d} bad learned digit${d === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
+  if (msg) setTimeout(() => toast('Cleaned up: ' + msg + '.'), 600);
+}
 renderConnect();
 if (!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia)) $('#connect-btn').disabled = true;
 refresh();
